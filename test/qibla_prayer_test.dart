@@ -1,0 +1,226 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:rukiyah_dzikir/features/prayer_times/kemenag_prayer_service.dart';
+import 'package:rukiyah_dzikir/features/prayer_times/prayer_calculator.dart';
+import 'package:rukiyah_dzikir/features/prayer_times/prayer_settings.dart';
+import 'package:rukiyah_dzikir/features/qibla/qibla_calculator.dart';
+import 'package:rukiyah_dzikir/features/qibla_prayer/qibla_prayer_screen.dart';
+import 'package:rukiyah_dzikir/screens/dzikir_screen.dart';
+import 'package:rukiyah_dzikir/services/preferences_service.dart';
+import 'package:rukiyah_dzikir/shared/location/location_service.dart';
+
+void main() {
+  group('QiblaCalculator', () {
+    test('calculates bearing and distance from Bogor accurately', () {
+      const lat = -6.5971;
+      const lng = 106.8060;
+      final bearing = QiblaCalculator.calculateBearing(lat, lng);
+      final distance = QiblaCalculator.distanceToKaabaKm(lat, lng);
+
+      expect(bearing, inInclusiveRange(294.0, 296.5));
+      expect(QiblaCalculator.cardinalDirectionId(bearing), 'Barat Laut');
+      expect(distance, inInclusiveRange(7800.0, 8150.0));
+    });
+
+    test('calculates bearing from London accurately', () {
+      final bearing = QiblaCalculator.calculateBearing(51.5074, -0.1278);
+      expect(bearing, inInclusiveRange(117.0, 121.0));
+      expect(QiblaCalculator.cardinalDirectionId(bearing), 'Tenggara');
+    });
+  });
+
+  group('PrayerCalculator', () {
+    test('produces chronological schedule and finds next prayer', () {
+      final date = DateTime(2026, 11, 27);
+      const settings = PrayerSettings(method: PrayerMethod.kemenag);
+
+      final today = PrayerCalculator.calculate(
+        lat: -6.5971,
+        lng: 106.8060,
+        date: date,
+        settings: settings,
+        timezoneHours: 7.0,
+      );
+      final tomorrow = PrayerCalculator.calculate(
+        lat: -6.5971,
+        lng: 106.8060,
+        date: date.add(const Duration(days: 1)),
+        settings: settings,
+        timezoneHours: 7.0,
+      );
+
+      expect(today.isFromKemenagApi, isFalse);
+      expect(today.subuh.isBefore(today.terbit), isTrue);
+      expect(today.terbit.isBefore(today.dzuhur), isTrue);
+      expect(today.dzuhur.isBefore(today.ashar), isTrue);
+      expect(today.ashar.isBefore(today.maghrib), isTrue);
+      expect(today.maghrib.isBefore(today.isya), isTrue);
+
+      final midMorning = DateTime(2026, 11, 27, 10, 0);
+      final nextDaytime = PrayerCalculator.nextPrayer(
+        now: midMorning,
+        today: today,
+        tomorrow: tomorrow,
+      );
+      expect(nextDaytime.key, 'dzuhur');
+      expect(nextDaytime.label, 'Dzuhur');
+      expect(nextDaytime.remaining.isNegative, isFalse);
+
+      final lateNight = DateTime(2026, 11, 27, 23, 0);
+      final nextAfterIsya = PrayerCalculator.nextPrayer(
+        now: lateNight,
+        today: today,
+        tomorrow: tomorrow,
+      );
+      expect(nextAfterIsya.key, 'subuh');
+      expect(nextAfterIsya.targetTime, tomorrow.subuh);
+    });
+  });
+
+  group('KemenagPrayerService offline cache', () {
+    test('reads cached monthly Kemenag schedule 100% offline', () async {
+      final monthPayload = {
+        'id': 1204,
+        'lokasi': 'KAB. BOGOR',
+        'daerah': 'JAWA BARAT',
+        'jadwal': [
+          {
+            'tanggal': 'Jumat, 27/11/2026',
+            'imsak': '03:55',
+            'subuh': '04:05',
+            'terbit': '05:23',
+            'dhuha': '05:52',
+            'dzuhur': '11:44',
+            'ashar': '15:08',
+            'maghrib': '17:57',
+            'isya': '19:12',
+            'date': '2026-11-27',
+          },
+        ],
+      };
+
+      SharedPreferences.setMockInitialValues({
+        KemenagPrayerService.instance.monthCacheKey('1204', 2026, 11):
+            json.encode(monthPayload),
+      });
+
+      const location = UserLocation(
+        lat: -6.5971,
+        lng: 106.8060,
+        label: 'Kab. Bogor, Jawa Barat',
+        countryCode: 'ID',
+        kemenagCityId: '1204',
+        kemenagCityName: 'KAB. BOGOR',
+      );
+
+      final schedule = await KemenagPrayerService.instance.getDailySchedule(
+        location: location,
+        date: DateTime(2026, 11, 27),
+        settings: const PrayerSettings(),
+      );
+
+      expect(schedule.isFromKemenagApi, isTrue);
+      expect(schedule.subuh.hour, 4);
+      expect(schedule.subuh.minute, 5);
+      expect(schedule.maghrib.hour, 17);
+      expect(schedule.maghrib.minute, 57);
+      expect(schedule.sourceLabel, contains('Kemenag'));
+    });
+
+    test('falls back to local calculator when outside Indonesia', () async {
+      SharedPreferences.setMockInitialValues({});
+      const london = UserLocation(
+        lat: 51.5074,
+        lng: -0.1278,
+        label: 'London, UK',
+        countryCode: 'GB',
+      );
+
+      final schedule = await KemenagPrayerService.instance.getDailySchedule(
+        location: london,
+        date: DateTime(2026, 11, 27),
+        settings: const PrayerSettings(method: PrayerMethod.mwl),
+      );
+
+      expect(schedule.isFromKemenagApi, isFalse);
+      expect(schedule.sourceLabel, contains('MWL'));
+    });
+  });
+
+  group('QiblaPrayerScreen UI & Dzikir integration', () {
+    testWidgets('renders compact 124dp compass and dominant next-prayer card',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'qibla_user_location_v1': json.encode(const UserLocation(
+          lat: -6.5971,
+          lng: 106.8060,
+          label: 'Kab. Bogor, Jawa Barat',
+          countryCode: 'ID',
+          kemenagCityId: '1204',
+          kemenagCityName: 'KAB. BOGOR',
+        ).toMap()),
+      });
+
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: QiblaPrayerScreen(
+            themeStr: 'dark',
+            enableSensors: false,
+          ),
+        ),
+      );
+
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('Arah Kiblat'), findsOneWidget);
+      expect(find.text('Jadwal Salat'), findsOneWidget);
+      expect(find.text('MENUJU WAKTU BERIKUTNYA'), findsOneWidget);
+      expect(find.text('True North'), findsOneWidget);
+      expect(find.text('Subuh'), findsOneWidget);
+      expect(find.text('Isya'), findsOneWidget);
+      expect(find.textContaining('295.'), findsOneWidget);
+
+      final compassBoxes = tester
+          .widgetList<SizedBox>(find.byType(SizedBox))
+          .where((b) => b.width == 124 && b.height == 124);
+      expect(compassBoxes, isNotEmpty);
+    });
+
+    testWidgets('Dzikir topbar compass button navigates to QiblaPrayerScreen',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await PreferencesService.instance.init();
+
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DzikirScreen(
+              themeStr: 'dark',
+              fontSize: 'M',
+              onThemeChange: (_) {},
+              onFontChange: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final compassBtn = find.byIcon(Icons.explore_outlined);
+      expect(compassBtn, findsOneWidget);
+      await tester.tap(compassBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.byType(QiblaPrayerScreen), findsOneWidget);
+    });
+  });
+}

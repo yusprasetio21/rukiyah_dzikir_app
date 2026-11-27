@@ -1,0 +1,64 @@
+name: rukiyah_dzikir
+description: Aplikasi Rukiyah Syar'iyyah & Dzikir
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.1.0
+  shared_preferences: ^2.2.2
+  path_provider: ^2.1.1
+  google_mobile_ads: ^5.1.0
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  # Audio playback
+  just_audio: ^0.9.36
+  # Caching gambar/data
+  cached_network_image: ^3.3.1
+  # Connectivity check
+  connectivity_plus: ^5.0.2
+  # Rich text editor notes
+  flutter_quill: 11.5.0
+  flutter_quill_extensions: 11.0.0  # TAMBAH - untuk image/video embed
+  image_picker: ^1.0.7           # TAMBAH - gallery & kamera
+  path: ^1.9.0
+  geolocator: ^14.0.2
+  flutter_compass: ^0.8.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/audio/taawwudz.mp3
+
+  fonts:
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins-Regular.ttf
+        - asset: assets/fonts/Poppins-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Poppins-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Poppins-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Poppins-Italic.ttf
+          style: italic
+    - family: ScheherazadeNew
+      fonts:
+        - asset: assets/fonts/ScheherazadeNew-Regular.ttf
+        - asset: assets/fonts/ScheherazadeNew-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/ScheherazadeNew-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/ScheherazadeNew-Bold.ttf
+          weight: 700
