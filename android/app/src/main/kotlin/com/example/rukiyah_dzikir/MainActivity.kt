@@ -94,14 +94,29 @@ class MainActivity : FlutterActivity() {
                         val body = call.argument<String>("body") ?: "5 menit lagi waktu salat Maghrib, yuk bersiap"
                         val prayerName = call.argument<String>("prayerName") ?: "Maghrib"
                         val prayerTimeText = call.argument<String>("prayerTimeText") ?: ""
-                        PrayerAlarmReceiver.showReminderNotificationAndPopup(
-                            context = applicationContext,
-                            id = "prayer_test",
-                            title = title,
-                            body = body,
-                            prayerName = prayerName,
-                            prayerTimeText = prayerTimeText,
-                        )
+                        val alertMode = call.argument<String>("alertMode") ?: "notifAndVibrate"
+                        val delaySeconds = (call.argument<Number>("delaySeconds") ?: 0).toInt()
+                        if (delaySeconds > 0) {
+                            PrayerAlarmScheduler.scheduleOneShotTestAlarm(
+                                context = applicationContext,
+                                title = title,
+                                body = body,
+                                prayerName = prayerName,
+                                prayerTimeText = prayerTimeText,
+                                alertMode = alertMode,
+                                delaySeconds = delaySeconds,
+                            )
+                        } else {
+                            PrayerAlarmReceiver.showReminderNotificationAndPopup(
+                                context = applicationContext,
+                                id = "prayer_test",
+                                title = title,
+                                body = body,
+                                prayerName = prayerName,
+                                prayerTimeText = prayerTimeText,
+                                alertMode = alertMode,
+                            )
+                        }
                         result.success(true)
                     }
 

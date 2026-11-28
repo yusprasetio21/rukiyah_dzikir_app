@@ -54,9 +54,11 @@ class CurrentPrayerInfo {
   final String key;
   final String label;
   final bool isFardhuActive;
+  final bool isCustom;
   final DateTime startTime;
   final DateTime nextBoundaryTime;
   final String nextBoundaryLabel;
+  final bool isCustomNextBoundary;
   final Duration elapsed;
   final Duration remainingToBoundary;
   final double progress;
@@ -65,12 +67,28 @@ class CurrentPrayerInfo {
     required this.key,
     required this.label,
     required this.isFardhuActive,
+    this.isCustom = false,
     required this.startTime,
     required this.nextBoundaryTime,
     required this.nextBoundaryLabel,
+    this.isCustomNextBoundary = false,
     required this.elapsed,
     required this.remainingToBoundary,
     required this.progress,
+  });
+}
+
+class CustomPrayerEntry {
+  final String id;
+  final String label;
+  final int hour;
+  final int minute;
+
+  const CustomPrayerEntry({
+    required this.id,
+    required this.label,
+    required this.hour,
+    required this.minute,
   });
 }
 
@@ -125,42 +143,81 @@ class PrayerCalculator {
   }
 
   /// Menentukan waktu salat berikutnya dan durasi hitung mundurnya.
+  /// Jika [customPrayers] diisi (mis. Shalat Malam / Dhuha), waktu tersebut
+  /// ikut diperhitungkan dalam urutan waktu berikutnya.
   static NextPrayerInfo nextPrayer({
     required DateTime now,
     required DailyPrayerSchedule today,
     required DailyPrayerSchedule tomorrow,
+    List<CustomPrayerEntry> customPrayers = const [],
   }) {
-    final todayList = today.fivePrayers;
-    for (int i = 0; i < todayList.length; i++) {
-      final item = todayList[i];
-      if (item.time.isAfter(now)) {
-        final prevTime = i == 0
-            ? today.date
-            : todayList[i - 1].time;
-        final totalSpan = item.time.difference(prevTime).inSeconds;
-        final elapsed = now.difference(prevTime).inSeconds;
-        final progress = totalSpan > 0 ? (elapsed / totalSpan).clamp(0.0, 1.0) : 0.0;
-        return NextPrayerInfo(
-          key: item.key,
-          label: item.label,
-          targetTime: item.time,
-          remaining: item.time.difference(now),
-          progress: progress,
-        );
+    if (customPrayers.isEmpty) {
+      final todayList = today.fivePrayers;
+      for (int i = 0; i < todayList.length; i++) {
+        final item = todayList[i];
+        if (item.time.isAfter(now)) {
+          final prevTime = i == 0 ? today.date : todayList[i - 1].time;
+          final totalSpan = item.time.difference(prevTime).inSeconds;
+          final elapsed = now.difference(prevTime).inSeconds;
+          final progress =
+              totalSpan > 0 ? (elapsed / totalSpan).clamp(0.0, 1.0) : 0.0;
+          return NextPrayerInfo(
+            key: item.key,
+            label: item.label,
+            targetTime: item.time,
+            remaining: item.time.difference(now),
+            progress: progress,
+          );
+        }
       }
+
+      // Setelah Isya -> menuju Subuh esok hari
+      final prevIsya = today.isya;
+      final nextSubuh = tomorrow.subuh;
+      final totalSpan = nextSubuh.difference(prevIsya).inSeconds;
+      final elapsed = now.difference(prevIsya).inSeconds;
+      final progress =
+          totalSpan > 0 ? (elapsed / totalSpan).clamp(0.0, 1.0) : 0.0;
+      return NextPrayerInfo(
+        key: 'subuh',
+        label: 'Subuh',
+        targetTime: nextSubuh,
+        remaining: nextSubuh.difference(now),
+        progress: progress,
+      );
     }
 
-    // Setelah Isya -> menuju Subuh esok hari
-    final prevIsya = today.isya;
-    final nextSubuh = tomorrow.subuh;
-    final totalSpan = nextSubuh.difference(prevIsya).inSeconds;
-    final elapsed = now.difference(prevIsya).inSeconds;
-    final progress = totalSpan > 0 ? (elapsed / totalSpan).clamp(0.0, 1.0) : 0.0;
+    final events = _buildTimeline(
+      yesterday: DailyPrayerSchedule(
+        date: today.date.subtract(const Duration(days: 1)),
+        subuh: today.subuh.subtract(const Duration(days: 1)),
+        terbit: today.terbit.subtract(const Duration(days: 1)),
+        dzuhur: today.dzuhur.subtract(const Duration(days: 1)),
+        ashar: today.ashar.subtract(const Duration(days: 1)),
+        maghrib: today.maghrib.subtract(const Duration(days: 1)),
+        isya: today.isya.subtract(const Duration(days: 1)),
+        isFromKemenagApi: today.isFromKemenagApi,
+        sourceLabel: today.sourceLabel,
+      ),
+      today: today,
+      tomorrow: tomorrow,
+      customPrayers: customPrayers,
+      includeTerbit: false,
+    );
+
+    final nextIdx = events.indexWhere((e) => e.time.isAfter(now));
+    final nextEvt = nextIdx >= 0 ? events[nextIdx] : events.last;
+    final prevEvt = nextIdx > 0 ? events[nextIdx - 1] : events.first;
+    final totalSpan = nextEvt.time.difference(prevEvt.time).inSeconds;
+    final elapsed = now.difference(prevEvt.time).inSeconds;
+    final progress =
+        totalSpan > 0 ? (elapsed / totalSpan).clamp(0.0, 1.0) : 0.0;
+
     return NextPrayerInfo(
-      key: 'subuh',
-      label: 'Subuh',
-      targetTime: nextSubuh,
-      remaining: nextSubuh.difference(now),
+      key: nextEvt.key,
+      label: nextEvt.label,
+      targetTime: nextEvt.time,
+      remaining: nextEvt.time.difference(now),
       progress: progress,
     );
   }
@@ -172,102 +229,139 @@ class PrayerCalculator {
     required DailyPrayerSchedule yesterday,
     required DailyPrayerSchedule today,
     required DailyPrayerSchedule tomorrow,
+    List<CustomPrayerEntry> customPrayers = const [],
   }) {
-    CurrentPrayerInfo buildWindow({
-      required String key,
-      required String label,
-      required bool isFardhuActive,
-      required DateTime start,
-      required DateTime end,
-      required String nextBoundaryLabel,
-    }) {
-      final totalSeconds = end.difference(start).inSeconds;
-      final elapsed = now.difference(start);
-      final remaining = end.difference(now);
-      final progress = totalSeconds > 0
-          ? (elapsed.inSeconds / totalSeconds).clamp(0.0, 1.0)
-          : 0.0;
-      return CurrentPrayerInfo(
-        key: key,
-        label: label,
-        isFardhuActive: isFardhuActive,
-        startTime: start,
-        nextBoundaryTime: end,
-        nextBoundaryLabel: nextBoundaryLabel,
-        elapsed: elapsed.isNegative ? Duration.zero : elapsed,
-        remainingToBoundary: remaining.isNegative ? Duration.zero : remaining,
-        progress: progress,
-      );
+    final events = _buildTimeline(
+      yesterday: yesterday,
+      today: today,
+      tomorrow: tomorrow,
+      customPrayers: customPrayers,
+      includeTerbit: true,
+    );
+
+    int currentIdx = 0;
+    for (int i = 0; i < events.length; i++) {
+      if (!events[i].time.isAfter(now)) {
+        currentIdx = i;
+      } else {
+        break;
+      }
     }
 
-    if (now.isBefore(today.subuh)) {
-      return buildWindow(
-        key: 'isya',
-        label: 'Isya',
-        isFardhuActive: true,
-        start: yesterday.isya,
-        end: today.subuh,
-        nextBoundaryLabel: 'Subuh',
-      );
-    }
-    if (now.isBefore(today.terbit)) {
-      return buildWindow(
+    final curr = events[currentIdx];
+    final next = currentIdx + 1 < events.length
+        ? events[currentIdx + 1]
+        : events[currentIdx];
+
+    final totalSeconds = next.time.difference(curr.time).inSeconds;
+    final elapsed = now.difference(curr.time);
+    final remaining = next.time.difference(now);
+    final progress = totalSeconds > 0
+        ? (elapsed.inSeconds / totalSeconds).clamp(0.0, 1.0)
+        : 0.0;
+
+    return CurrentPrayerInfo(
+      key: curr.key,
+      label: curr.label,
+      isFardhuActive: curr.isFardhu,
+      isCustom: curr.isCustom,
+      startTime: curr.time,
+      nextBoundaryTime: next.time,
+      nextBoundaryLabel: next.label,
+      isCustomNextBoundary: next.isCustom,
+      elapsed: elapsed.isNegative ? Duration.zero : elapsed,
+      remainingToBoundary: remaining.isNegative ? Duration.zero : remaining,
+      progress: progress,
+    );
+  }
+
+  static List<
+      ({
+        String key,
+        String label,
+        DateTime time,
+        bool isFardhu,
+        bool isCustom,
+      })> _buildTimeline({
+    required DailyPrayerSchedule yesterday,
+    required DailyPrayerSchedule today,
+    required DailyPrayerSchedule tomorrow,
+    required List<CustomPrayerEntry> customPrayers,
+    required bool includeTerbit,
+  }) {
+    final list = <({
+      String key,
+      String label,
+      DateTime time,
+      bool isFardhu,
+      bool isCustom,
+    })>[];
+
+    for (final sched in [yesterday, today, tomorrow]) {
+      list.add((
         key: 'subuh',
         label: 'Subuh',
-        isFardhuActive: true,
-        start: today.subuh,
-        end: today.terbit,
-        nextBoundaryLabel: 'Terbit',
-      );
-    }
-    if (now.isBefore(today.dzuhur)) {
-      return buildWindow(
-        key: 'dhuha',
-        label: 'Dhuha',
-        isFardhuActive: false,
-        start: today.terbit,
-        end: today.dzuhur,
-        nextBoundaryLabel: 'Dzuhur',
-      );
-    }
-    if (now.isBefore(today.ashar)) {
-      return buildWindow(
+        time: sched.subuh,
+        isFardhu: true,
+        isCustom: false,
+      ));
+      if (includeTerbit) {
+        list.add((
+          key: 'dhuha',
+          label: 'Dhuha',
+          time: sched.terbit,
+          isFardhu: false,
+          isCustom: false,
+        ));
+      }
+      list.add((
         key: 'dzuhur',
         label: 'Dzuhur',
-        isFardhuActive: true,
-        start: today.dzuhur,
-        end: today.ashar,
-        nextBoundaryLabel: 'Ashar',
-      );
-    }
-    if (now.isBefore(today.maghrib)) {
-      return buildWindow(
+        time: sched.dzuhur,
+        isFardhu: true,
+        isCustom: false,
+      ));
+      list.add((
         key: 'ashar',
         label: 'Ashar',
-        isFardhuActive: true,
-        start: today.ashar,
-        end: today.maghrib,
-        nextBoundaryLabel: 'Maghrib',
-      );
-    }
-    if (now.isBefore(today.isya)) {
-      return buildWindow(
+        time: sched.ashar,
+        isFardhu: true,
+        isCustom: false,
+      ));
+      list.add((
         key: 'maghrib',
         label: 'Maghrib',
-        isFardhuActive: true,
-        start: today.maghrib,
-        end: today.isya,
-        nextBoundaryLabel: 'Isya',
-      );
+        time: sched.maghrib,
+        isFardhu: true,
+        isCustom: false,
+      ));
+      list.add((
+        key: 'isya',
+        label: 'Isya',
+        time: sched.isya,
+        isFardhu: true,
+        isCustom: false,
+      ));
+
+      for (final c in customPrayers) {
+        list.add((
+          key: c.id,
+          label: c.label,
+          time: DateTime(
+            sched.date.year,
+            sched.date.month,
+            sched.date.day,
+            c.hour,
+            c.minute,
+          ),
+          isFardhu: false,
+          isCustom: true,
+        ));
+      }
     }
-    return buildWindow(
-      key: 'isya',
-      label: 'Isya',
-      isFardhuActive: true,
-      start: today.isya,
-      end: tomorrow.subuh,
-      nextBoundaryLabel: 'Subuh',
-    );
+
+    list.sort((a, b) => a.time.compareTo(b.time));
+    return list;
   }
 
   /// Perkiraan awal waktu Dhuha (~20 menit setelah terbit matahari).

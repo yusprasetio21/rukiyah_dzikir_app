@@ -18,6 +18,7 @@ object PrayerAlarmScheduler {
         val body: String,
         val prayerName: String,
         val prayerTimeText: String,
+        val alertMode: String,
         val triggerAtMillis: Long,
     ) {
         val requestCode: Int
@@ -29,6 +30,7 @@ object PrayerAlarmScheduler {
             put("body", body)
             put("prayerName", prayerName)
             put("prayerTimeText", prayerTimeText)
+            put("alertMode", alertMode)
             put("triggerAtMillis", triggerAtMillis)
         }
 
@@ -42,6 +44,7 @@ object PrayerAlarmScheduler {
                     body = obj.optString("body", ""),
                     prayerName = obj.optString("prayerName", "Salat"),
                     prayerTimeText = obj.optString("prayerTimeText", ""),
+                    alertMode = obj.optString("alertMode", "notifAndVibrate"),
                     triggerAtMillis = obj.optLong("triggerAtMillis", 0L),
                 )
             }
@@ -52,7 +55,6 @@ object PrayerAlarmScheduler {
         val existing = loadStoredAlarms(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-        // Cancel all previously scheduled alarms
         for (old in existing) {
             cancelAlarm(context, alarmManager, old)
         }
@@ -68,6 +70,7 @@ object PrayerAlarmScheduler {
                 body = m["body"]?.toString() ?: "",
                 prayerName = m["prayerName"]?.toString() ?: "Salat",
                 prayerTimeText = m["prayerTimeText"]?.toString() ?: "",
+                alertMode = m["alertMode"]?.toString() ?: "notifAndVibrate",
                 triggerAtMillis = triggerAt,
             )
         }
@@ -76,6 +79,28 @@ object PrayerAlarmScheduler {
         for (item in parsed) {
             scheduleExact(context, alarmManager, item)
         }
+    }
+
+    fun scheduleOneShotTestAlarm(
+        context: Context,
+        title: String,
+        body: String,
+        prayerName: String,
+        prayerTimeText: String,
+        alertMode: String,
+        delaySeconds: Int,
+    ) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val alarm = ScheduledAlarm(
+            id = "prayer_bg_test",
+            title = title,
+            body = body,
+            prayerName = prayerName,
+            prayerTimeText = prayerTimeText,
+            alertMode = alertMode,
+            triggerAtMillis = System.currentTimeMillis() + (delaySeconds.coerceAtLeast(1) * 1000L),
+        )
+        scheduleExact(context, alarmManager, alarm)
     }
 
     fun rescheduleStoredAlarms(context: Context) {
@@ -121,23 +146,21 @@ object PrayerAlarmScheduler {
         alarm: ScheduledAlarm,
     ) {
         val pendingIntent = buildReceiverPendingIntent(context, alarm)
+        val showIntent = buildShowAppPendingIntent(context, alarm.requestCode)
+
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (alarmManager.canScheduleExactAlarms()) {
-                    alarmManager.setExactAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        alarm.triggerAtMillis,
-                        pendingIntent,
-                    )
-                } else {
-                    alarmManager.setAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        alarm.triggerAtMillis,
-                        pendingIntent,
-                    )
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val canExact = canScheduleExactAlarms(context)
+            if (canExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                val clockInfo = AlarmManager.AlarmClockInfo(alarm.triggerAtMillis, showIntent)
+                alarmManager.setAlarmClock(clockInfo, pendingIntent)
+            } else if (canExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    alarm.triggerAtMillis,
+                    pendingIntent,
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     alarm.triggerAtMillis,
                     pendingIntent,
@@ -177,16 +200,28 @@ object PrayerAlarmScheduler {
         alarm: ScheduledAlarm,
     ): PendingIntent {
         val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
+            `package` = context.packageName
+            action = "com.example.rukiyah_dzikir.ACTION_PRAYER_ALARM_${alarm.id}"
             putExtra("id", alarm.id)
             putExtra("title", alarm.title)
             putExtra("body", alarm.body)
             putExtra("prayerName", alarm.prayerName)
             putExtra("prayerTimeText", alarm.prayerTimeText)
+            putExtra("alertMode", alarm.alertMode)
             putExtra("triggerAtMillis", alarm.triggerAtMillis)
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         return PendingIntent.getBroadcast(context, alarm.requestCode, intent, flags)
+    }
+
+    private fun buildShowAppPendingIntent(context: Context, reqCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        return PendingIntent.getActivity(context, reqCode + 50000, intent, flags)
     }
 
     private fun loadStoredAlarms(context: Context): List<ScheduledAlarm> {

@@ -4,11 +4,31 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'prayer_calculator.dart';
 
+enum ReminderAlertMode {
+  notifAndVibrate,
+  vibrateOnly,
+  notifOnly,
+}
+
+extension ReminderAlertModeMeta on ReminderAlertMode {
+  String get label {
+    switch (this) {
+      case ReminderAlertMode.notifAndVibrate:
+        return 'Notif + Getar';
+      case ReminderAlertMode.vibrateOnly:
+        return 'Getar Saja';
+      case ReminderAlertMode.notifOnly:
+        return 'Notif Saja';
+    }
+  }
+}
+
 class PrayerReminderRule {
   final String id;
   final String label;
   final bool enabled;
   final int minutesBefore;
+  final ReminderAlertMode alertMode;
   final bool isCustom;
   final int? hour;
   final int? minute;
@@ -19,6 +39,7 @@ class PrayerReminderRule {
     required this.label,
     required this.enabled,
     required this.minutesBefore,
+    this.alertMode = ReminderAlertMode.notifAndVibrate,
     this.isCustom = false,
     this.hour,
     this.minute,
@@ -30,6 +51,7 @@ class PrayerReminderRule {
     String? label,
     bool? enabled,
     int? minutesBefore,
+    ReminderAlertMode? alertMode,
     bool? isCustom,
     int? hour,
     int? minute,
@@ -40,6 +62,7 @@ class PrayerReminderRule {
         label: label ?? this.label,
         enabled: enabled ?? this.enabled,
         minutesBefore: minutesBefore ?? this.minutesBefore,
+        alertMode: alertMode ?? this.alertMode,
         isCustom: isCustom ?? this.isCustom,
         hour: hour ?? this.hour,
         minute: minute ?? this.minute,
@@ -51,6 +74,7 @@ class PrayerReminderRule {
         'label': label,
         'enabled': enabled,
         'minutesBefore': minutesBefore,
+        'alertMode': alertMode.name,
         'isCustom': isCustom,
         'hour': hour,
         'minute': minute,
@@ -63,6 +87,10 @@ class PrayerReminderRule {
         label: (m['label'] ?? '').toString(),
         enabled: m['enabled'] as bool? ?? false,
         minutesBefore: (m['minutesBefore'] as num?)?.toInt() ?? 5,
+        alertMode: ReminderAlertMode.values.firstWhere(
+          (e) => e.name == m['alertMode'],
+          orElse: () => ReminderAlertMode.notifAndVibrate,
+        ),
         isCustom: m['isCustom'] as bool? ?? false,
         hour: (m['hour'] as num?)?.toInt(),
         minute: (m['minute'] as num?)?.toInt(),
@@ -198,6 +226,7 @@ class PrayerReminderService {
           'title': 'Pengingat ${rule.label}',
           'body': rule.buildAlertBody(),
           'prayerTimeText': hm,
+          'alertMode': rule.alertMode.name,
           'triggerAtMillis': triggerTime.millisecondsSinceEpoch,
         });
       }
@@ -246,6 +275,8 @@ class PrayerReminderService {
     required String prayerName,
     required String body,
     required String prayerTimeText,
+    ReminderAlertMode alertMode = ReminderAlertMode.notifAndVibrate,
+    int delaySeconds = 0,
   }) async {
     try {
       await _channel.invokeMethod('triggerTestPopup', {
@@ -253,6 +284,8 @@ class PrayerReminderService {
         'title': 'Pengingat $prayerName',
         'body': body,
         'prayerTimeText': prayerTimeText,
+        'alertMode': alertMode.name,
+        'delaySeconds': delaySeconds,
       });
     } on MissingPluginException {
       // Ignore in tests

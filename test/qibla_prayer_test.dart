@@ -107,6 +107,47 @@ void main() {
         maghribRule.buildAlertBody(),
         '5 menit lagi waktu salat Maghrib, yuk bersiap',
       );
+
+      // Saat dini hari (00:42), Isya aktif dan jika ditambah Shalat Malam (02:00)
+      // batas waktu Isya & waktu berikutnya otomatis mengarah ke Shalat Malam.
+      final afterMidnight = DateTime(2026, 11, 27, 0, 42);
+      final isyaNoTahajud = PrayerCalculator.currentPrayer(
+        now: afterMidnight,
+        yesterday: yesterday,
+        today: today,
+        tomorrow: tomorrow,
+      );
+      expect(isyaNoTahajud.key, 'isya');
+      expect(isyaNoTahajud.nextBoundaryLabel, 'Subuh');
+
+      const tahajud = [
+        CustomPrayerEntry(
+          id: 'tahajud_1',
+          label: 'Shalat Malam',
+          hour: 2,
+          minute: 0,
+        ),
+      ];
+      final isyaWithTahajud = PrayerCalculator.currentPrayer(
+        now: afterMidnight,
+        yesterday: yesterday,
+        today: today,
+        tomorrow: tomorrow,
+        customPrayers: tahajud,
+      );
+      expect(isyaWithTahajud.key, 'isya');
+      expect(isyaWithTahajud.nextBoundaryLabel, 'Shalat Malam');
+      expect(isyaWithTahajud.isCustomNextBoundary, isTrue);
+
+      final nextWithTahajud = PrayerCalculator.nextPrayer(
+        now: afterMidnight,
+        today: today,
+        tomorrow: tomorrow,
+        customPrayers: tahajud,
+      );
+      expect(nextWithTahajud.label, 'Shalat Malam');
+      expect(nextWithTahajud.targetTime.hour, 2);
+      expect(nextWithTahajud.targetTime.minute, 0);
     });
   });
 
@@ -211,8 +252,8 @@ void main() {
 
       expect(find.text('Arah Kiblat'), findsOneWidget);
       expect(find.text('Jadwal Salat'), findsOneWidget);
-      expect(find.text('WAKTU SALAT SAAT INI'), findsOneWidget);
-      expect(find.text('Waktu Salat Berikutnya'), findsOneWidget);
+      expect(find.text('WAKTU SAAT INI'), findsOneWidget);
+      expect(find.text('Berikutnya'), findsWidgets);
       expect(find.text('True North'), findsOneWidget);
       expect(find.text('Subuh'), findsOneWidget);
       expect(find.text('Isya'), findsOneWidget);
