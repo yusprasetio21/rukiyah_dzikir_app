@@ -19,6 +19,10 @@ object PrayerAlarmScheduler {
         val prayerName: String,
         val prayerTimeText: String,
         val alertMode: String,
+        val soundType: String,
+        val customSoundUri: String,
+        val vibrateCount: Int,
+        val vibrateDurationSec: Int,
         val triggerAtMillis: Long,
     ) {
         val requestCode: Int
@@ -31,6 +35,10 @@ object PrayerAlarmScheduler {
             put("prayerName", prayerName)
             put("prayerTimeText", prayerTimeText)
             put("alertMode", alertMode)
+            put("soundType", soundType)
+            put("customSoundUri", customSoundUri)
+            put("vibrateCount", vibrateCount)
+            put("vibrateDurationSec", vibrateDurationSec)
             put("triggerAtMillis", triggerAtMillis)
         }
 
@@ -45,6 +53,10 @@ object PrayerAlarmScheduler {
                     prayerName = obj.optString("prayerName", "Salat"),
                     prayerTimeText = obj.optString("prayerTimeText", ""),
                     alertMode = obj.optString("alertMode", "notifAndVibrate"),
+                    soundType = obj.optString("soundType", "defaultNotif"),
+                    customSoundUri = obj.optString("customSoundUri", ""),
+                    vibrateCount = obj.optInt("vibrateCount", 3).coerceIn(1, 10),
+                    vibrateDurationSec = obj.optInt("vibrateDurationSec", 2).coerceIn(1, 10),
                     triggerAtMillis = obj.optLong("triggerAtMillis", 0L),
                 )
             }
@@ -71,6 +83,10 @@ object PrayerAlarmScheduler {
                 prayerName = m["prayerName"]?.toString() ?: "Salat",
                 prayerTimeText = m["prayerTimeText"]?.toString() ?: "",
                 alertMode = m["alertMode"]?.toString() ?: "notifAndVibrate",
+                soundType = m["soundType"]?.toString() ?: "defaultNotif",
+                customSoundUri = m["customSoundUri"]?.toString() ?: "",
+                vibrateCount = ((m["vibrateCount"] as? Number)?.toInt() ?: 3).coerceIn(1, 10),
+                vibrateDurationSec = ((m["vibrateDurationSec"] as? Number)?.toInt() ?: 2).coerceIn(1, 10),
                 triggerAtMillis = triggerAt,
             )
         }
@@ -88,6 +104,10 @@ object PrayerAlarmScheduler {
         prayerName: String,
         prayerTimeText: String,
         alertMode: String,
+        soundType: String,
+        customSoundUri: String,
+        vibrateCount: Int,
+        vibrateDurationSec: Int,
         delaySeconds: Int,
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -98,6 +118,10 @@ object PrayerAlarmScheduler {
             prayerName = prayerName,
             prayerTimeText = prayerTimeText,
             alertMode = alertMode,
+            soundType = soundType,
+            customSoundUri = customSoundUri,
+            vibrateCount = vibrateCount.coerceIn(1, 10),
+            vibrateDurationSec = vibrateDurationSec.coerceIn(1, 10),
             triggerAtMillis = System.currentTimeMillis() + (delaySeconds.coerceAtLeast(1) * 1000L),
         )
         scheduleExact(context, alarmManager, alarm)
@@ -150,15 +174,9 @@ object PrayerAlarmScheduler {
 
         try {
             val canExact = canScheduleExactAlarms(context)
-            if (canExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            if (canExact) {
                 val clockInfo = AlarmManager.AlarmClockInfo(alarm.triggerAtMillis, showIntent)
                 alarmManager.setAlarmClock(clockInfo, pendingIntent)
-            } else if (canExact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    alarm.triggerAtMillis,
-                    pendingIntent,
-                )
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
@@ -208,6 +226,10 @@ object PrayerAlarmScheduler {
             putExtra("prayerName", alarm.prayerName)
             putExtra("prayerTimeText", alarm.prayerTimeText)
             putExtra("alertMode", alarm.alertMode)
+            putExtra("soundType", alarm.soundType)
+            putExtra("customSoundUri", alarm.customSoundUri)
+            putExtra("vibrateCount", alarm.vibrateCount)
+            putExtra("vibrateDurationSec", alarm.vibrateDurationSec)
             putExtra("triggerAtMillis", alarm.triggerAtMillis)
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or

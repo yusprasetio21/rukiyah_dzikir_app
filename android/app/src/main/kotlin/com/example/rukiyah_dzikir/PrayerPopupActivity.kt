@@ -191,6 +191,8 @@ class PrayerPopupActivity : Activity() {
         floatAnimator?.cancel()
         pulseXAnimator?.cancel()
         pulseYAnimator?.cancel()
+        PrayerSoundPlayer.stop()
+        PrayerAlarmReceiver.cancelVibration(applicationContext)
         finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, android.R.anim.fade_out)

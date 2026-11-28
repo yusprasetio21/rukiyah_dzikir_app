@@ -9,23 +9,145 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 
+object PrayerSoundPlayer {
+    private var mediaPlayer: MediaPlayer? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val stopRunnable = Runnable { stop() }
+
+    fun play(context: Context, soundType: String, customSoundUri: String, maxMillis: Long = 16_000L) {
+        stop()
+        try {
+            val mp = MediaPlayer()
+            val attrs = AudioAttributes.Builder()
+                .setUsage(
+                    if (soundType == "systemAlarm") AudioAttributes.USAGE_ALARM
+                    else AudioAttributes.USAGE_NOTIFICATION_EVENT,
+                )
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            mp.setAudioAttributes(attrs)
+
+            var prepared = false
+            when (soundType) {
+                "taawwudz" -> {
+                    val afd = context.assets.openFd("flutter_assets/assets/audio/taawwudz.mp3")
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                    mp.prepare()
+                    prepared = true
+                }
+
+                "customFile" -> {
+                    if (customSoundUri.isNotEmpty()) {
+                        mp.setDataSource(context, Uri.parse(customSoundUri))
+                        mp.prepare()
+                        prepared = true
+                    }
+                }
+
+                "systemAlarm" -> {
+                    val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    if (alarmUri != null) {
+                        mp.setDataSource(context, alarmUri)
+                        mp.prepare()
+                        prepared = true
+                    }
+                }
+
+                else -> {
+                    val notifUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    if (notifUri != null) {
+                        mp.setDataSource(context, notifUri)
+                        mp.prepare()
+                        prepared = true
+                    }
+                }
+            }
+
+            if (!prepared) {
+                mp.release()
+                return
+            }
+
+            mp.setOnCompletionListener { stop() }
+            mp.setOnErrorListener { _, _, _ ->
+                stop()
+                true
+            }
+            mp.start()
+            mediaPlayer = mp
+            handler.postDelayed(stopRunnable, maxMillis)
+        } catch (_: Exception) {
+            stop()
+            // Fallback ke nada notifikasi standar jika URI file custom tidak terbaca
+            if (soundType == "customFile") {
+                play(context, "defaultNotif", "", maxMillis)
+            }
+        }
+    }
+
+    fun stop() {
+        handler.removeCallbacks(stopRunnable)
+        try {
+            mediaPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            mediaPlayer = null
+        }
+    }
+}
+
 class PrayerAlarmReceiver : BroadcastReceiver() {
 
     companion object {
-        private const val CHANNEL_NOTIF_VIBRATE = "prayer_popup_notif_vibrate_v2"
-        private const val CHANNEL_VIBRATE_ONLY = "prayer_popup_vibrate_only_v2"
-        private const val CHANNEL_NOTIF_ONLY = "prayer_popup_notif_only_v2"
+        private const val CHANNEL_NOTIF_VIBRATE = "prayer_popup_notif_vibrate_v3"
+        private const val CHANNEL_VIBRATE_ONLY = "prayer_popup_vibrate_only_v3"
+        private const val CHANNEL_NOTIF_ONLY = "prayer_popup_notif_only_v3"
 
-        fun triggerGentleVibration(context: Context) {
+        fun buildVibrationPattern(vibrateCount: Int, vibrateDurationSec: Int): LongArray {
+            val count = vibrateCount.coerceIn(1, 10)
+            val totalMs = (vibrateDurationSec.coerceIn(1, 10) * 1000L)
+            if (count == 1) {
+                return longArrayOf(0L, totalMs.coerceAtMost(2500L))
+            }
+            // Bagi total durasi menjadi N kali getar + N-1 jeda agar terasa jelas berbeda
+            val gapMs = (totalMs * 0.35 / (count - 1)).toLong().coerceIn(80L, 450L)
+            val activeTotal = (totalMs - gapMs * (count - 1)).coerceAtLeast(count * 120L)
+            val pulseMs = (activeTotal / count).coerceIn(120L, 1200L)
+
+            val list = ArrayList<Long>(count * 2)
+            list.add(0L)
+            for (i in 0 until count) {
+                list.add(pulseMs)
+                if (i < count - 1) {
+                    list.add(gapMs)
+                }
+            }
+            return list.toLongArray()
+        }
+
+        fun triggerMultiPulseVibration(
+            context: Context,
+            vibrateCount: Int,
+            vibrateDurationSec: Int,
+        ) {
             try {
-                val pattern = longArrayOf(0, 85, 95, 130)
+                val pattern = buildVibrationPattern(vibrateCount, vibrateDurationSec)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
                     val vibrator = vm?.defaultVibrator
@@ -44,6 +166,20 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             }
         }
 
+        fun cancelVibration(context: Context) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    vm?.defaultVibrator?.cancel()
+                } else {
+                    @Suppress("DEPRECATION")
+                    val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    vibrator?.cancel()
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         private fun acquireBriefWakeLock(context: Context) {
             try {
                 val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
@@ -52,7 +188,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
                     "rukiyah_dzikir:PrayerReminderWake",
                 )
-                wl.acquire(4_000L)
+                wl.acquire(4_500L)
             } catch (_: Exception) {
             }
         }
@@ -65,12 +201,19 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             prayerName: String,
             prayerTimeText: String,
             alertMode: String = "notifAndVibrate",
+            soundType: String = "defaultNotif",
+            customSoundUri: String = "",
+            vibrateCount: Int = 3,
+            vibrateDurationSec: Int = 2,
         ) {
             val shouldVibrate = alertMode != "notifOnly"
             val shouldSound = alertMode != "vibrateOnly"
 
             if (shouldVibrate) {
-                triggerGentleVibration(context)
+                triggerMultiPulseVibration(context, vibrateCount, vibrateDurationSec)
+            }
+            if (shouldSound) {
+                PrayerSoundPlayer.play(context, soundType, customSoundUri)
             }
 
             acquireBriefWakeLock(context)
@@ -97,18 +240,10 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     enableVibration(shouldVibrate)
                     if (shouldVibrate) {
-                        vibrationPattern = longArrayOf(0, 85, 95, 130)
+                        vibrationPattern = buildVibrationPattern(vibrateCount, vibrateDurationSec)
                     }
-                    if (shouldSound) {
-                        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                        val attrs = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                        setSound(uri, attrs)
-                    } else {
-                        setSound(null, null)
-                    }
+                    // Suara diputar langsung oleh PrayerSoundPlayer agar mendukung nada kustom & Ta'awwudz
+                    setSound(null, null)
                 }
                 nm.createNotificationChannel(channel)
             }
@@ -155,13 +290,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 @Suppress("DEPRECATION")
                 builder.setPriority(Notification.PRIORITY_MAX)
-                if (shouldSound) {
-                    @Suppress("DEPRECATION")
-                    builder.setDefaults(
-                        if (shouldVibrate) Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE
-                        else Notification.DEFAULT_SOUND,
-                    )
-                }
             }
 
             nm.notify(notifId, builder.build())
@@ -186,6 +314,10 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val prayerName = intent.getStringExtra("prayerName") ?: "Salat"
         val prayerTimeText = intent.getStringExtra("prayerTimeText") ?: ""
         val alertMode = intent.getStringExtra("alertMode") ?: "notifAndVibrate"
+        val soundType = intent.getStringExtra("soundType") ?: "defaultNotif"
+        val customSoundUri = intent.getStringExtra("customSoundUri") ?: ""
+        val vibrateCount = intent.getIntExtra("vibrateCount", 3)
+        val vibrateDurationSec = intent.getIntExtra("vibrateDurationSec", 2)
         val triggerAtMillis = intent.getLongExtra("triggerAtMillis", System.currentTimeMillis())
 
         showReminderNotificationAndPopup(
@@ -196,6 +328,10 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             prayerName = prayerName,
             prayerTimeText = prayerTimeText,
             alertMode = alertMode,
+            soundType = soundType,
+            customSoundUri = customSoundUri,
+            vibrateCount = vibrateCount,
+            vibrateDurationSec = vibrateDurationSec,
         )
 
         PrayerAlarmScheduler.scheduleNextDayFallback(
@@ -207,6 +343,10 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 prayerName = prayerName,
                 prayerTimeText = prayerTimeText,
                 alertMode = alertMode,
+                soundType = soundType,
+                customSoundUri = customSoundUri,
+                vibrateCount = vibrateCount,
+                vibrateDurationSec = vibrateDurationSec,
                 triggerAtMillis = triggerAtMillis,
             ),
         )

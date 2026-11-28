@@ -23,12 +23,39 @@ extension ReminderAlertModeMeta on ReminderAlertMode {
   }
 }
 
+enum ReminderSoundType {
+  defaultNotif,
+  systemAlarm,
+  taawwudz,
+  customFile,
+}
+
+extension ReminderSoundTypeMeta on ReminderSoundType {
+  String get label {
+    switch (this) {
+      case ReminderSoundType.defaultNotif:
+        return 'Nada Notif HP';
+      case ReminderSoundType.systemAlarm:
+        return 'Alarm Sistem';
+      case ReminderSoundType.taawwudz:
+        return "Ta'awwudz";
+      case ReminderSoundType.customFile:
+        return 'Pilih Sound Sendiri';
+    }
+  }
+}
+
 class PrayerReminderRule {
   final String id;
   final String label;
   final bool enabled;
   final int minutesBefore;
   final ReminderAlertMode alertMode;
+  final ReminderSoundType soundType;
+  final String? customSoundUri;
+  final String? customSoundName;
+  final int vibrateCount;
+  final int vibrateDurationSec;
   final bool isCustom;
   final int? hour;
   final int? minute;
@@ -40,6 +67,11 @@ class PrayerReminderRule {
     required this.enabled,
     required this.minutesBefore,
     this.alertMode = ReminderAlertMode.notifAndVibrate,
+    this.soundType = ReminderSoundType.defaultNotif,
+    this.customSoundUri,
+    this.customSoundName,
+    this.vibrateCount = 3,
+    this.vibrateDurationSec = 2,
     this.isCustom = false,
     this.hour,
     this.minute,
@@ -52,6 +84,12 @@ class PrayerReminderRule {
     bool? enabled,
     int? minutesBefore,
     ReminderAlertMode? alertMode,
+    ReminderSoundType? soundType,
+    String? customSoundUri,
+    String? customSoundName,
+    bool clearCustomSound = false,
+    int? vibrateCount,
+    int? vibrateDurationSec,
     bool? isCustom,
     int? hour,
     int? minute,
@@ -63,6 +101,13 @@ class PrayerReminderRule {
         enabled: enabled ?? this.enabled,
         minutesBefore: minutesBefore ?? this.minutesBefore,
         alertMode: alertMode ?? this.alertMode,
+        soundType: soundType ?? this.soundType,
+        customSoundUri:
+            clearCustomSound ? null : (customSoundUri ?? this.customSoundUri),
+        customSoundName:
+            clearCustomSound ? null : (customSoundName ?? this.customSoundName),
+        vibrateCount: vibrateCount ?? this.vibrateCount,
+        vibrateDurationSec: vibrateDurationSec ?? this.vibrateDurationSec,
         isCustom: isCustom ?? this.isCustom,
         hour: hour ?? this.hour,
         minute: minute ?? this.minute,
@@ -75,6 +120,11 @@ class PrayerReminderRule {
         'enabled': enabled,
         'minutesBefore': minutesBefore,
         'alertMode': alertMode.name,
+        'soundType': soundType.name,
+        'customSoundUri': customSoundUri,
+        'customSoundName': customSoundName,
+        'vibrateCount': vibrateCount,
+        'vibrateDurationSec': vibrateDurationSec,
         'isCustom': isCustom,
         'hour': hour,
         'minute': minute,
@@ -91,6 +141,15 @@ class PrayerReminderRule {
           (e) => e.name == m['alertMode'],
           orElse: () => ReminderAlertMode.notifAndVibrate,
         ),
+        soundType: ReminderSoundType.values.firstWhere(
+          (e) => e.name == m['soundType'],
+          orElse: () => ReminderSoundType.defaultNotif,
+        ),
+        customSoundUri: m['customSoundUri'] as String?,
+        customSoundName: m['customSoundName'] as String?,
+        vibrateCount: ((m['vibrateCount'] as num?)?.toInt() ?? 3).clamp(1, 10),
+        vibrateDurationSec:
+            ((m['vibrateDurationSec'] as num?)?.toInt() ?? 2).clamp(1, 10),
         isCustom: m['isCustom'] as bool? ?? false,
         hour: (m['hour'] as num?)?.toInt(),
         minute: (m['minute'] as num?)?.toInt(),
@@ -227,6 +286,10 @@ class PrayerReminderService {
           'body': rule.buildAlertBody(),
           'prayerTimeText': hm,
           'alertMode': rule.alertMode.name,
+          'soundType': rule.soundType.name,
+          'customSoundUri': rule.customSoundUri ?? '',
+          'vibrateCount': rule.vibrateCount,
+          'vibrateDurationSec': rule.vibrateDurationSec,
           'triggerAtMillis': triggerTime.millisecondsSinceEpoch,
         });
       }
@@ -271,11 +334,71 @@ class PrayerReminderService {
     } catch (_) {}
   }
 
+  Future<({String uri, String name})?> pickCustomAudioFile() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'pickAudioFile',
+      );
+      if (res == null) return null;
+      final uri = (res['uri'] ?? '').toString();
+      final name = (res['name'] ?? 'Audio Terpilih').toString();
+      if (uri.isEmpty) return null;
+      return (uri: uri, name: name);
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<({String uri, String name})?> pickSystemRingtone() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'pickSystemRingtone',
+      );
+      if (res == null) return null;
+      final uri = (res['uri'] ?? '').toString();
+      final name = (res['name'] ?? 'Nada Sistem').toString();
+      if (uri.isEmpty) return null;
+      return (uri: uri, name: name);
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> previewSound({
+    required ReminderSoundType soundType,
+    String? customSoundUri,
+  }) async {
+    try {
+      await _channel.invokeMethod('previewSound', {
+        'soundType': soundType.name,
+        'customSoundUri': customSoundUri ?? '',
+      });
+    } on MissingPluginException {
+      // Ignore in tests
+    } catch (_) {}
+  }
+
+  Future<void> stopSoundPreview() async {
+    try {
+      await _channel.invokeMethod('stopSoundPreview');
+    } on MissingPluginException {
+      // Ignore in tests
+    } catch (_) {}
+  }
+
   Future<void> triggerNativeTestPopup({
     required String prayerName,
     required String body,
     required String prayerTimeText,
     ReminderAlertMode alertMode = ReminderAlertMode.notifAndVibrate,
+    ReminderSoundType soundType = ReminderSoundType.defaultNotif,
+    String? customSoundUri,
+    int vibrateCount = 3,
+    int vibrateDurationSec = 2,
     int delaySeconds = 0,
   }) async {
     try {
@@ -285,6 +408,10 @@ class PrayerReminderService {
         'body': body,
         'prayerTimeText': prayerTimeText,
         'alertMode': alertMode.name,
+        'soundType': soundType.name,
+        'customSoundUri': customSoundUri ?? '',
+        'vibrateCount': vibrateCount,
+        'vibrateDurationSec': vibrateDurationSec,
         'delaySeconds': delaySeconds,
       });
     } on MissingPluginException {

@@ -265,6 +265,25 @@ void main() {
           .widgetList<SizedBox>(find.byType(SizedBox))
           .where((b) => b.width == 124 && b.height == 124);
       expect(compassBoxes, isNotEmpty);
+
+      // Tap tombol Timer pada Subuh -> masuk ke halaman Timer dengan tombol Back, pilihan sound & getar
+      await tester.tap(find.text('Timer').first);
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+      expect(find.text('Pilihan Suara / Sound'), findsOneWidget);
+      expect(find.text('Pilih Sound Sendiri'), findsOneWidget);
+      expect(find.text('Pengaturan Getar HP (Bisa >1× agar Berbeda)'), findsOneWidget);
+      expect(find.text('3x'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+      await tester.pumpAndSettle();
+
+      // Tap tombol setting jadwal di top bar -> masuk ke halaman Setting dengan tombol Back
+      await tester.tap(find.byIcon(Icons.tune_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Pengaturan Jadwal & Kiblat'), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
     });
 
     testWidgets('Dzikir topbar compass button navigates to QiblaPrayerScreen',
