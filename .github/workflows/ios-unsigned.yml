@@ -1,7 +1,7 @@
 name: iOS Unsigned Build
 
 on:
-  workflow_dispatch:   # bisa dijalankan manual dari tab Actions
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -23,8 +23,18 @@ jobs:
       - name: Build unsigned iOS app
         run: |
           set -e
-          flutter build ios --release --no-codesign
-          APP=build/ios/iphoneos/Runner.app
+          flutter build ios --config-only --release --no-codesign
+          xcodebuild \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/ios_derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          APP=build/ios_derived/Build/Products/Release-iphoneos/Runner.app
           du -sh "$APP"
           find "$APP" -maxdepth 2 | head -40
           test "$(du -sm "$APP" | cut -f1)" -gt 5
