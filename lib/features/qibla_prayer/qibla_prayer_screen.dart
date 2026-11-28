@@ -1127,10 +1127,11 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(14),
@@ -1150,39 +1151,43 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                         shape: BoxShape.circle,
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 5),
                     const Text(
                       'WAKTU SAAT INI',
                       style: TextStyle(
                         fontFamily: 'Poppins',
                         fontSize: 10,
                         fontWeight: FontWeight.w500,
-                        letterSpacing: 0.7,
+                        letterSpacing: 0.6,
                         color: Colors.white,
                       ),
                     ),
                   ],
                 ),
               ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Text(
-                  current.isFardhuActive || current.isCustom
-                      ? '${current.label} · ${_formatHm(current.startTime)}'
-                      : 'Terbit · ${_formatHm(current.startTime)}',
-                  style: const TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white,
+              const SizedBox(width: 8),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    current.isFardhuActive || current.isCustom
+                        ? '${current.label} · ${_formatHm(current.startTime)}'
+                        : 'Terbit · ${_formatHm(current.startTime)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
@@ -1866,7 +1871,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                                 alertMode: alertMode,
                                 delaySeconds: 5,
                               );
-                              if (ctx.mounted) {
+                              if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                     content: Text(
