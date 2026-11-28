@@ -1,9 +1,14 @@
 package com.example.rukiyah_dzikir
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.GeomagneticField
 import android.location.Address
 import android.location.Geocoder
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -11,6 +16,9 @@ import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.example.rukiyah_dzikir/native_sensors"
+    private val alarmChannelName = "com.example.rukiyah_dzikir/prayer_alarms"
+    private var pendingNotifResult: MethodChannel.Result? = null
+    private val reqPostNotifications = 4102
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -38,6 +46,83 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, alarmChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "syncAlarms" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val alarms = call.argument<List<Map<String, Any?>>>("alarms") ?: emptyList()
+                        PrayerAlarmScheduler.syncAlarms(applicationContext, alarms)
+                        result.success(true)
+                    }
+
+                    "requestNotificationPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                                PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                result.success(true)
+                            } else {
+                                pendingNotifResult = result
+                                requestPermissions(
+                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                    reqPostNotifications,
+                                )
+                            }
+                        } else {
+                            result.success(true)
+                        }
+                    }
+
+                    "canScheduleExactAlarms" -> {
+                        result.success(PrayerAlarmScheduler.canScheduleExactAlarms(applicationContext))
+                    }
+
+                    "openExactAlarmSettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                            startActivity(intent)
+                        }
+                        result.success(true)
+                    }
+
+                    "triggerTestPopup" -> {
+                        val title = call.argument<String>("title") ?: "Pengingat Salat"
+                        val body = call.argument<String>("body") ?: "5 menit lagi waktu salat Maghrib, yuk bersiap"
+                        val prayerName = call.argument<String>("prayerName") ?: "Maghrib"
+                        val prayerTimeText = call.argument<String>("prayerTimeText") ?: ""
+                        PrayerAlarmReceiver.showReminderNotificationAndPopup(
+                            context = applicationContext,
+                            id = "prayer_test",
+                            title = title,
+                            body = body,
+                            prayerName = prayerName,
+                            prayerTimeText = prayerTimeText,
+                        )
+                        result.success(true)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (requestCode == reqPostNotifications) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingNotifResult?.success(granted)
+            pendingNotifResult = null
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     private fun reverseGeocodeAsync(lat: Double, lng: Double, result: MethodChannel.Result) {

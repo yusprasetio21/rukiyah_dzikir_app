@@ -423,6 +423,12 @@ const Map<String, List<Map<String, String>>> kDzikir = {
       'count': '×1'
     },
     {
+      'ar': 'اللَّهُمَّ أَعِنِّي عَل ى ذِكْرِكَ وَشُكْرِكَ وَحُسْنِ عِبَادَتِكَ',
+      'latin': 'Allahumma ainni ala dzikrika wa syukrika wa husnii ibaadatika.',
+      'tr': 'Ya Allah...Bantulah aku untuk senantiasa berdzikir dan bersyukur kepada- Mu, serta selalu beribadah dengan baik kepadamu.',
+      'count': '×1'
+    },
+    {
       'ar': 'سُبْحَانَ اللَّهِ',
       'latin': 'Subḥānallāh.',
       'tr': 'Maha Suci Allah.',

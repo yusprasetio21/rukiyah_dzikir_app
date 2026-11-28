@@ -400,7 +400,7 @@ class _DzikirScreenState extends State<DzikirScreen> {
                       children: [
                         IconButton(
                           icon: const Icon(Icons.explore_outlined,
-                              color: Colors.white, size: 20),
+                              color: Colors.white, size: 24),
                           onPressed: () {
                             Navigator.push(
                               context,

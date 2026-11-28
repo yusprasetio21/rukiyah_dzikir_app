@@ -10,6 +10,10 @@ import '../main.dart';
 import '../data/app_data.dart';
 import '../services/preferences_service.dart';
 import '../services/quran_cache_service.dart';
+import '../features/prayer_times/kemenag_prayer_service.dart';
+import '../features/prayer_times/prayer_reminder_service.dart';
+import '../features/prayer_times/prayer_settings.dart';
+import '../shared/location/location_service.dart';
 import 'ayat_screen.dart';
 import 'mushaf_screen.dart';
 import 'doa_screen.dart';
@@ -50,6 +54,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _initBanner();
       }
       _initCacheAndPreload(); // Panggil di sini
+      _syncPrayerAlarmsOnLaunch();
     });
 
     _screens = _buildScreens();
@@ -59,6 +64,37 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   void dispose() {
     _banner?.dispose();
     super.dispose();
+  }
+
+  Future<void> _syncPrayerAlarmsOnLaunch() async {
+    try {
+      final rules = await PrayerReminderService.instance.loadRules();
+      if (!rules.any((r) => r.enabled)) return;
+
+      final loc = await LocationService.instance.getSavedLocation();
+      final settings = await PrayerSettings.load();
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final tomorrow = today.add(const Duration(days: 1));
+
+      final sToday = await KemenagPrayerService.instance.getDailySchedule(
+        location: loc,
+        date: today,
+        settings: settings,
+      );
+      final sTomorrow = await KemenagPrayerService.instance.getDailySchedule(
+        location: loc,
+        date: tomorrow,
+        settings: settings,
+      );
+
+      await PrayerReminderService.instance.syncAlarms(
+        rules: rules,
+        today: sToday,
+        tomorrow: sTomorrow,
+        nowOverride: now,
+      );
+    } catch (_) {}
   }
 
   // ============ CACHE INITIALIZATION ============

@@ -2,10 +2,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../app_theme.dart';
 import '../../shared/location/location_service.dart';
 import '../prayer_times/kemenag_prayer_service.dart';
 import '../prayer_times/prayer_calculator.dart';
+import '../prayer_times/prayer_reminder_service.dart';
 import '../prayer_times/prayer_settings.dart';
 import '../qibla/compass_service.dart';
 import '../qibla/magnetic_declination.dart';
@@ -35,13 +37,18 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
 
   UserLocation _location = LocationService.defaultLocation;
   PrayerSettings _settings = const PrayerSettings();
+  DailyPrayerSchedule? _yesterdaySchedule;
   DailyPrayerSchedule? _todaySchedule;
   DailyPrayerSchedule? _tomorrowSchedule;
+  List<PrayerReminderRule> _reminders =
+      List<PrayerReminderRule>.from(PrayerReminderService.defaultFardhuRules);
   bool _loadingSchedule = true;
   bool _detectingGps = false;
   DateTime _now = DateTime.now();
   Timer? _clockTimer;
   Timer? _sensorTimeoutTimer;
+  OverlayEntry? _activePopupOverlay;
+  final Set<String> _firedInAppAlarmKeys = {};
 
   ThemeColors get tc => ThemeColors(widget.themeStr);
 
@@ -58,6 +65,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
       if (now.day != prevDay) {
         _loadSchedules();
       }
+      _checkForegroundReminders(now);
     });
   }
 
@@ -79,6 +87,8 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
     _sensorTimeoutTimer?.cancel();
     _compassSub?.cancel();
     _compassService.dispose();
+    _activePopupOverlay?.remove();
+    _activePopupOverlay = null;
     super.dispose();
   }
 
@@ -86,10 +96,12 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
     final hasLoc = await LocationService.instance.hasSavedLocation();
     final savedLoc = await LocationService.instance.getSavedLocation();
     final settings = await PrayerSettings.load();
+    final reminders = await PrayerReminderService.instance.loadRules();
     if (!mounted) return;
     setState(() {
       _location = savedLoc;
       _settings = settings;
+      _reminders = reminders;
     });
 
     await _updateDeclination();
@@ -139,6 +151,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
     if (mounted) setState(() => _loadingSchedule = true);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
     final tomorrow = today.add(const Duration(days: 1));
 
     // Resolve ID kota Kemenag sekali jika Indonesia & belum punya ID
@@ -159,6 +172,12 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
       }
     }
 
+    final sYesterday = await KemenagPrayerService.instance.getDailySchedule(
+      location: loc,
+      date: yesterday,
+      settings: _settings,
+      forceRefresh: false,
+    );
     final sToday = await KemenagPrayerService.instance.getDailySchedule(
       location: loc,
       date: today,
@@ -174,10 +193,73 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
 
     if (!mounted) return;
     setState(() {
+      _yesterdaySchedule = sYesterday;
       _todaySchedule = sToday;
       _tomorrowSchedule = sTomorrow;
       _loadingSchedule = false;
     });
+
+    await _syncNativeReminders();
+  }
+
+  Future<void> _syncNativeReminders() async {
+    final today = _todaySchedule;
+    final tomorrow = _tomorrowSchedule;
+    if (today == null || tomorrow == null) return;
+    await PrayerReminderService.instance.syncAlarms(
+      rules: _reminders,
+      today: today,
+      tomorrow: tomorrow,
+    );
+  }
+
+  void _checkForegroundReminders(DateTime now) {
+    final schedule = _todaySchedule;
+    if (schedule == null) return;
+
+    for (final rule in _reminders) {
+      if (!rule.enabled) continue;
+      final prayerTime = _resolveRuleTime(rule, schedule);
+      if (prayerTime == null) continue;
+      final target = prayerTime.subtract(Duration(minutes: rule.minutesBefore));
+      final diffSec = now.difference(target).inSeconds;
+      final key =
+          '${rule.id}_${target.year}${target.month}${target.day}${target.hour}${target.minute}';
+      if (diffSec >= 0 && diffSec <= 2 && !_firedInAppAlarmKeys.contains(key)) {
+        _firedInAppAlarmKeys.add(key);
+        _showInAppIosPopup(
+          title: 'Pengingat ${rule.label}',
+          body: rule.buildAlertBody(),
+          timeText: _formatHm(prayerTime),
+        );
+      }
+    }
+  }
+
+  DateTime? _resolveRuleTime(
+      PrayerReminderRule rule, DailyPrayerSchedule schedule) {
+    if (!rule.isCustom) {
+      switch (rule.id) {
+        case 'subuh':
+          return schedule.subuh;
+        case 'dzuhur':
+          return schedule.dzuhur;
+        case 'ashar':
+          return schedule.ashar;
+        case 'maghrib':
+          return schedule.maghrib;
+        case 'isya':
+          return schedule.isya;
+      }
+    }
+    if (rule.hour == null || rule.minute == null) return null;
+    return DateTime(
+      schedule.date.year,
+      schedule.date.month,
+      schedule.date.day,
+      rule.hour!,
+      rule.minute!,
+    );
   }
 
   Future<void> _detectGps({bool silent = false}) async {
@@ -259,6 +341,28 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
     return '$h:$m:$s';
   }
 
+  String _formatDurationId(Duration d) {
+    final safe = d.isNegative ? Duration.zero : d;
+    final h = safe.inHours;
+    final m = safe.inMinutes % 60;
+    if (h > 0 && m > 0) return '$h jam $m menit';
+    if (h > 0) return '$h jam';
+    if (m > 0) return '$m menit';
+    return 'kurang dari 1 menit';
+  }
+
+  PrayerReminderRule _ruleForFardhu(String key, String label) {
+    return _reminders.firstWhere(
+      (r) => r.id == key,
+      orElse: () => PrayerReminderRule(
+        id: key,
+        label: label,
+        enabled: false,
+        minutesBefore: 5,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final qiblaBearing =
@@ -275,121 +379,152 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
           )
         : null;
 
+    final currentPrayer = (_yesterdaySchedule != null &&
+            _todaySchedule != null &&
+            _tomorrowSchedule != null)
+        ? PrayerCalculator.currentPrayer(
+            now: _now,
+            yesterday: _yesterdaySchedule!,
+            today: _todaySchedule!,
+            tomorrow: _tomorrowSchedule!,
+          )
+        : null;
+
+    final topInset = MediaQuery.of(context).viewPadding.top;
+
     return Scaffold(
       backgroundColor: tc.bg1,
-      appBar: AppBar(
-        backgroundColor: AppColors.g,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        titleSpacing: 0,
-        title: const Text(
-          'Arah Kiblat & Jadwal Salat',
-          style: TextStyle(
-            fontFamily: 'Poppins',
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: _detectingGps
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.my_location_rounded, size: 20),
-            tooltip: 'Deteksi GPS',
-            onPressed: _detectingGps ? null : () => _detectGps(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.tune_rounded, size: 20),
-            tooltip: 'Pengaturan Jadwal',
-            onPressed: _showSettingsSheet,
-          ),
-        ],
-      ),
       body: Column(
         children: [
-          // Sub-header Lokasi & Tanggal
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              color: tc.bg2,
-              border: Border(bottom: BorderSide(color: tc.bd, width: 0.6)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    onTap: _showLocationSheet,
-                    borderRadius: BorderRadius.circular(8),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.location_on_outlined,
-                          size: 16,
-                          color: tc.primary,
-                        ),
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
-                            _location.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: 'Poppins',
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: tc.tx1,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 3),
-                        Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          size: 16,
-                          color: tc.tx3,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  _formatDateId(_now),
-                  style: TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 12,
-                    color: tc.tx2,
-                  ),
-                ),
-              ],
-            ),
+            color: AppColors.g,
+            height: topInset,
+            width: double.infinity,
           ),
-
-          // Konten utama 1 halaman
           Expanded(
             child: RefreshIndicator(
               color: tc.primary,
               onRefresh: () => _loadSchedules(forceRefresh: true),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(
                   parent: BouncingScrollPhysics(),
                 ),
-                children: [
-                  _buildQiblaCompactSection(
-                    qiblaBearing: qiblaBearing,
-                    cardinal: cardinal,
-                    distanceKm: distanceKm,
+                slivers: [
+                  SliverAppBar(
+                    primary: false,
+                    floating: true,
+                    snap: true,
+                    backgroundColor: AppColors.g,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    titleSpacing: 0,
+                    title: const Text(
+                      'Arah Kiblat & Jadwal Salat',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    actions: [
+                      IconButton(
+                        icon: _detectingGps
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.my_location_rounded, size: 20),
+                        tooltip: 'Deteksi GPS',
+                        onPressed: _detectingGps ? null : () => _detectGps(),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.tune_rounded, size: 20),
+                        tooltip: 'Pengaturan Jadwal',
+                        onPressed: _showSettingsSheet,
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 16),
-                  _buildPrayerSection(nextPrayer),
+                  SliverToBoxAdapter(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: tc.bg2,
+                        border:
+                            Border(bottom: BorderSide(color: tc.bd, width: 0.6)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              onTap: _showLocationSheet,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.location_on_outlined,
+                                    size: 16,
+                                    color: tc.primary,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      _location.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'Poppins',
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: tc.tx1,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 16,
+                                    color: tc.tx3,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            _formatDateId(_now),
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w400,
+                              color: tc.tx2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                    sliver: SliverList(
+                      delegate: SliverChildListDelegate([
+                        _buildQiblaCompactSection(
+                          qiblaBearing: qiblaBearing,
+                          cardinal: cardinal,
+                          distanceKm: distanceKm,
+                        ),
+                        const SizedBox(height: 16),
+                        _buildPrayerSection(currentPrayer, nextPrayer),
+                      ]),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -436,8 +571,8 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                 'Arah Kiblat',
                 style: TextStyle(
                   fontFamily: 'Poppins',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
                   color: tc.tx1,
                 ),
               ),
@@ -454,6 +589,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                         style: TextStyle(
                           fontFamily: 'Poppins',
                           fontSize: 11.5,
+                          fontWeight: FontWeight.w400,
                           color: tc.tx2,
                         ),
                       ),
@@ -503,9 +639,9 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                       style: TextStyle(
                         fontFamily: 'Poppins',
                         fontSize: 22,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w500,
                         color: accentGold,
-                        height: 1.1,
+                        height: 1.15,
                       ),
                     ),
                     const SizedBox(height: 3),
@@ -514,7 +650,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                       style: TextStyle(
                         fontFamily: 'Poppins',
                         fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         color: tc.tx1,
                       ),
                     ),
@@ -524,6 +660,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                       style: TextStyle(
                         fontFamily: 'Poppins',
                         fontSize: 11,
+                        fontWeight: FontWeight.w400,
                         color: tc.tx3,
                       ),
                     ),
@@ -637,9 +774,10 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
   }
 
   // ============================================================
-  // BAGIAN BAWAH: JADWAL SALAT (DOMINAN & WAKTU TERDEKAT BESAR)
+  // BAGIAN BAWAH: JADWAL SALAT (SAAT INI BESAR + HITUNG MUNDUR KECIL + TIMER)
   // ============================================================
-  Widget _buildPrayerSection(NextPrayerInfo? next) {
+  Widget _buildPrayerSection(
+      CurrentPrayerInfo? current, NextPrayerInfo? next) {
     if (_loadingSchedule && _todaySchedule == null) {
       return Container(
         padding: const EdgeInsets.all(32),
@@ -657,6 +795,8 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
     final schedule = _todaySchedule;
     if (schedule == null) return const SizedBox.shrink();
 
+    final customRules = _reminders.where((r) => r.isCustom).toList();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -668,7 +808,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
               style: TextStyle(
                 fontFamily: 'Poppins',
                 fontSize: 15,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w500,
                 color: tc.tx1,
               ),
             ),
@@ -677,6 +817,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
               style: TextStyle(
                 fontFamily: 'Poppins',
                 fontSize: 12,
+                fontWeight: FontWeight.w400,
                 color: tc.tx3,
               ),
             ),
@@ -684,112 +825,18 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
         ),
         const SizedBox(height: 10),
 
-        // KARTU BESAR: MENUJU WAKTU BERIKUTNYA
-        if (next != null)
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: tc.isDark
-                    ? [
-                        const Color(0xFF153B2E),
-                        const Color(0xFF102820),
-                      ]
-                    : [
-                        tc.gl,
-                        tc.bg2,
-                      ],
-              ),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: tc.primary.withValues(alpha: tc.isDark ? 0.42 : 0.28),
-                width: 1.2,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'MENUJU WAKTU BERIKUTNYA',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'Poppins',
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.8,
-                          color: tc.tx2,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tc.primaryBg,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Text(
-                        '${next.label} · ${_formatHm(next.targetTime)}',
-                        style: const TextStyle(
-                          fontFamily: 'Poppins',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  _formatCountdown(next.remaining),
-                  style: TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 34,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.0,
-                    color: tc.isDark ? Colors.white : tc.tx1,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    height: 1.1,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Menuju waktu ${next.label}',
-                  style: TextStyle(
-                    fontFamily: 'Poppins',
-                    fontSize: 12.5,
-                    color: tc.tx2,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: LinearProgressIndicator(
-                    value: next.progress,
-                    minHeight: 5,
-                    backgroundColor: tc.isDark
-                        ? Colors.white.withValues(alpha: 0.12)
-                        : tc.primary.withValues(alpha: 0.15),
-                    valueColor: AlwaysStoppedAnimation<Color>(tc.primary),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        // 1. KARTU BESAR: WAKTU SALAT TERKINI (CURRENT)
+        if (current != null) _buildCurrentPrayerHeroCard(current),
+
+        // 2. KARTU KECIL: HITUNG MUNDUR WAKTU SALAT BERIKUTNYA
+        if (next != null) ...[
+          const SizedBox(height: 10),
+          _buildNextPrayerCompactCard(next),
+        ],
 
         const SizedBox(height: 12),
 
-        // DAFTAR 5 WAKTU SALAT
+        // 3. DAFTAR 5 WAKTU SALAT + SALAT SUNNAH DENGAN PILIHAN TIMER/ALARM
         Container(
           decoration: BoxDecoration(
             color: tc.bg2,
@@ -801,91 +848,102 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
               ...schedule.fivePrayers.asMap().entries.map((entry) {
                 final idx = entry.key;
                 final item = entry.value;
+                final isCurrent = current != null &&
+                    current.isFardhuActive &&
+                    current.key == item.key;
                 final isNext = next != null &&
                     next.key == item.key &&
                     next.targetTime.day == schedule.date.day;
+                final rule = _ruleForFardhu(item.key, item.label);
+                final isLastFardhu = idx == 4 && customRules.isEmpty;
 
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 13,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isNext
-                        ? tc.primary.withValues(alpha: tc.isDark ? 0.14 : 0.10)
-                        : Colors.transparent,
-                    borderRadius: idx == 0
-                        ? const BorderRadius.vertical(top: Radius.circular(15))
-                        : idx == 4
-                            ? const BorderRadius.vertical(
-                                bottom: Radius.circular(15))
-                            : null,
-                    border: idx < 4
-                        ? Border(bottom: BorderSide(color: tc.bd, width: 0.5))
-                        : null,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _iconForPrayer(item.key),
-                        size: 19,
-                        color: isNext ? tc.primary : tc.tx3,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Text(
-                              item.label,
-                              style: TextStyle(
-                                fontFamily: 'Poppins',
-                                fontSize: 14,
-                                fontWeight:
-                                    isNext ? FontWeight.w700 : FontWeight.w500,
-                                color: isNext ? tc.primary : tc.tx1,
-                              ),
-                            ),
-                            if (isNext) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tc.primary.withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  'Berikutnya',
-                                  style: TextStyle(
-                                    fontFamily: 'Poppins',
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: tc.primary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      Text(
-                        _formatHm(item.time),
-                        style: TextStyle(
-                          fontFamily: 'Poppins',
-                          fontSize: 15,
-                          fontWeight:
-                              isNext ? FontWeight.w700 : FontWeight.w600,
-                          color: isNext ? tc.primary : tc.tx1,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
+                return _buildPrayerListRow(
+                  icon: _iconForPrayer(item.key),
+                  label: item.label,
+                  timeText: _formatHm(item.time),
+                  badgeText: isCurrent
+                      ? 'Saat ini'
+                      : (isNext ? 'Berikutnya' : null),
+                  isHighlighted: isCurrent || isNext,
+                  rule: rule,
+                  scheduledTime: item.time,
+                  topRound: idx == 0,
+                  bottomRound: isLastFardhu,
+                  showDivider: !isLastFardhu,
                 );
               }),
+              if (customRules.isNotEmpty) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                  decoration: BoxDecoration(
+                    color: tc.bg3.withValues(alpha: 0.45),
+                  ),
+                  child: Text(
+                    'Waktu Salat Tambahan',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: tc.tx3,
+                    ),
+                  ),
+                ),
+                ...customRules.asMap().entries.map((entry) {
+                  final idx = entry.key;
+                  final rule = entry.value;
+                  final isLast = idx == customRules.length - 1;
+                  final scheduled = _resolveRuleTime(rule, schedule) ??
+                      DateTime(schedule.date.year, schedule.date.month,
+                          schedule.date.day, rule.hour ?? 6, rule.minute ?? 0);
+                  return _buildPrayerListRow(
+                    icon: rule.presetKey == 'tahajud'
+                        ? Icons.bedtime_outlined
+                        : Icons.wb_twilight_outlined,
+                    label: rule.label,
+                    timeText: rule.formattedCustomTime,
+                    badgeText: 'Tambahan',
+                    isHighlighted: false,
+                    rule: rule,
+                    scheduledTime: scheduled,
+                    topRound: false,
+                    bottomRound: isLast,
+                    showDivider: !isLast,
+                  );
+                }),
+              ],
             ],
+          ),
+        ),
+
+        const SizedBox(height: 10),
+
+        // 4. TOMBOL + TAMBAH WAKTU SALAT (SALAT MALAM, DHUHA, DLL)
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () => _showAddCustomPrayerSheet(schedule),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: tc.primary,
+              backgroundColor: tc.bg2,
+              side: BorderSide(
+                color: tc.primary.withValues(alpha: 0.35),
+                width: 1,
+              ),
+              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            icon: const Icon(Icons.add_alarm_rounded, size: 19),
+            label: const Text(
+              'Tambah Waktu Salat (Malam, Dhuha, dll)',
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ),
         ),
 
@@ -900,6 +958,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                 style: TextStyle(
                   fontFamily: 'Poppins',
                   fontSize: 11,
+                  fontWeight: FontWeight.w400,
                   color: tc.tx3,
                 ),
               ),
@@ -919,7 +978,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                       style: TextStyle(
                         fontFamily: 'Poppins',
                         fontSize: 11,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         color: tc.primary,
                       ),
                     ),
@@ -930,6 +989,345 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildCurrentPrayerHeroCard(CurrentPrayerInfo current) {
+    final elapsedText = _formatDurationId(current.elapsed);
+    final remainingText = _formatDurationId(current.remainingToBoundary);
+
+    final String elapsedLine = current.isFardhuActive
+        ? '$elapsedText sudah berlalu waktu ${current.label}'
+        : '$elapsedText sudah berlalu sejak Terbit';
+
+    final String reminderLine = current.isFardhuActive
+        ? (current.key == 'subuh'
+            ? '$remainingText lagi waktu Terbit (batas Subuh) lho, yuk segerakan salat Subuh Anda'
+            : '$remainingText lagi waktu salat ${current.nextBoundaryLabel} lho, yuk segerakan salat ${current.label} Anda')
+        : '$remainingText lagi waktu salat Dzuhur lho, yuk manfaatkan waktu Dhuha';
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: tc.isDark
+              ? [
+                  const Color(0xFF153B2E),
+                  const Color(0xFF102820),
+                ]
+              : [
+                  tc.gl,
+                  tc.bg2,
+                ],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: tc.primary.withValues(alpha: tc.isDark ? 0.42 : 0.28),
+          width: 1.1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'WAKTU SALAT SAAT INI',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.7,
+                    color: tc.tx2,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: tc.primaryBg,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  current.isFardhuActive
+                      ? '${current.label} · ${_formatHm(current.startTime)}'
+                      : 'Terbit · ${_formatHm(current.startTime)}',
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            current.isFardhuActive
+                ? 'Sekarang waktu ${current.label}'
+                : 'Waktu Dhuha',
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 24,
+              fontWeight: FontWeight.w500,
+              color: tc.isDark ? Colors.white : tc.tx1,
+              height: 1.2,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            elapsedLine,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+              color: tc.primary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: tc.isDark
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : tc.primary.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              reminderLine,
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 12,
+                fontWeight: FontWeight.w400,
+                height: 1.45,
+                color: tc.tx1,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: current.progress,
+              minHeight: 5,
+              backgroundColor: tc.isDark
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : tc.primary.withValues(alpha: 0.15),
+              valueColor: AlwaysStoppedAnimation<Color>(tc.primary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNextPrayerCompactCard(NextPrayerInfo next) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: tc.bg2,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tc.bd),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.hourglass_bottom_rounded,
+            size: 18,
+            color: tc.primary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Waktu Salat Berikutnya',
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w400,
+                    color: tc.tx3,
+                  ),
+                ),
+                Text(
+                  '${next.label} · ${_formatHm(next.targetTime)}',
+                  style: TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: tc.tx1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            _formatCountdown(next.remaining),
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 20,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.6,
+              color: tc.primary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrayerListRow({
+    required IconData icon,
+    required String label,
+    required String timeText,
+    required String? badgeText,
+    required bool isHighlighted,
+    required PrayerReminderRule rule,
+    required DateTime scheduledTime,
+    required bool topRound,
+    required bool bottomRound,
+    required bool showDivider,
+  }) {
+    final BorderRadius? radius = topRound && bottomRound
+        ? BorderRadius.circular(15)
+        : topRound
+            ? const BorderRadius.vertical(top: Radius.circular(15))
+            : bottomRound
+                ? const BorderRadius.vertical(bottom: Radius.circular(15))
+                : null;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: isHighlighted
+            ? tc.primary.withValues(alpha: tc.isDark ? 0.14 : 0.08)
+            : Colors.transparent,
+        borderRadius: radius,
+        border: showDivider
+            ? Border(bottom: BorderSide(color: tc.bd, width: 0.5))
+            : null,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: 18,
+            color: isHighlighted ? tc.primary : tc.tx3,
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 13.5,
+                      fontWeight:
+                          isHighlighted ? FontWeight.w500 : FontWeight.w400,
+                      color: isHighlighted ? tc.primary : tc.tx1,
+                    ),
+                  ),
+                ),
+                if (badgeText != null) ...[
+                  const SizedBox(width: 7),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tc.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      badgeText,
+                      style: TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w500,
+                        color: tc.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Text(
+            timeText,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 14.5,
+              fontWeight: isHighlighted ? FontWeight.w500 : FontWeight.w400,
+              color: isHighlighted ? tc.primary : tc.tx1,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(width: 10),
+          InkWell(
+            onTap: () => _showReminderSheet(rule, scheduledTime),
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: rule.enabled
+                    ? tc.primary.withValues(alpha: 0.15)
+                    : tc.bg3.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: rule.enabled
+                      ? tc.primary.withValues(alpha: 0.45)
+                      : tc.bd,
+                  width: 0.8,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    rule.enabled
+                        ? Icons.alarm_on_rounded
+                        : Icons.alarm_add_outlined,
+                    size: 14,
+                    color: rule.enabled ? tc.primary : tc.tx3,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    rule.enabled
+                        ? (rule.minutesBefore == 0
+                            ? 'Tepat'
+                            : '-${rule.minutesBefore}m')
+                        : 'Timer',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: rule.enabled ? tc.primary : tc.tx3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -948,6 +1346,595 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
       default:
         return Icons.access_time_rounded;
     }
+  }
+
+  // ============================================================
+  // MODAL PENGATURAN TIMER / ALARM PENGINGAT SALAT
+  // ============================================================
+  Future<void> _saveAndSyncReminders(List<PrayerReminderRule> updated) async {
+    setState(() => _reminders = updated);
+    await PrayerReminderService.instance.saveRules(updated);
+    await _syncNativeReminders();
+  }
+
+  void _showReminderSheet(PrayerReminderRule rule, DateTime scheduledTime) {
+    bool enabled = rule.enabled;
+    int minutesBefore = rule.minutesBefore;
+    TimeOfDay customTime = TimeOfDay(
+      hour: rule.hour ?? scheduledTime.hour,
+      minute: rule.minute ?? scheduledTime.minute,
+    );
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: tc.bg1,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final previewRule = rule.copyWith(
+            enabled: enabled,
+            minutesBefore: minutesBefore,
+            hour: customTime.hour,
+            minute: customTime.minute,
+          );
+          final timeStr = rule.isCustom
+              ? previewRule.formattedCustomTime
+              : _formatHm(scheduledTime);
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.alarm_rounded, color: tc.primary, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Pengingat ${rule.label} · $timeStr',
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                            color: tc.tx1,
+                          ),
+                        ),
+                      ),
+                      if (rule.isCustom)
+                        IconButton(
+                          tooltip: 'Hapus waktu salat ini',
+                          icon: Icon(Icons.delete_outline_rounded,
+                              size: 20, color: tc.tx3),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            final nextList = _reminders
+                                .where((r) => r.id != rule.id)
+                                .toList();
+                            await _saveAndSyncReminders(nextList);
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    activeThumbColor: tc.primary,
+                    title: Text(
+                      'Aktifkan Pop-up Getar',
+                      style: TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: tc.tx1,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Muncul pop-up getar lembut meski layar HP tertutup atau aplikasi tidak dibuka.',
+                      style: TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w400,
+                        color: tc.tx3,
+                      ),
+                    ),
+                    value: enabled,
+                    onChanged: (v) => setModalState(() => enabled = v),
+                  ),
+                  if (rule.isCustom) ...[
+                    const SizedBox(height: 6),
+                    InkWell(
+                      onTap: () async {
+                        final picked = await showTimePicker(
+                          context: ctx,
+                          initialTime: customTime,
+                        );
+                        if (picked != null) {
+                          setModalState(() => customTime = picked);
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: tc.bg2,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: tc.bd),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Jam Pengingat',
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 13,
+                                color: tc.tx2,
+                              ),
+                            ),
+                            Text(
+                              previewRule.formattedCustomTime,
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: tc.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Text(
+                    'Waktu Pengingat Sebelum Salat',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: tc.tx2,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [0, 5, 10, 15, 30].map((m) {
+                      final selected = minutesBefore == m;
+                      return ChoiceChip(
+                        label: Text(
+                          m == 0 ? 'Tepat' : '$m menit',
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: selected ? tc.primary : tc.tx2,
+                          ),
+                        ),
+                        selected: selected,
+                        selectedColor: tc.primary.withValues(alpha: 0.16),
+                        onSelected: (_) =>
+                            setModalState(() => minutesBefore = m),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: tc.bg2,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: tc.bd),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Pratinjau Pop-up:',
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 10.5,
+                            color: tc.tx3,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          previewRule.buildAlertBody(),
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w400,
+                            color: tc.tx1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          _showInAppIosPopup(
+                            title: 'Pengingat ${rule.label}',
+                            body: previewRule.buildAlertBody(),
+                            timeText: timeStr,
+                          );
+                          PrayerReminderService.instance.triggerNativeTestPopup(
+                            prayerName: rule.label,
+                            body: previewRule.buildAlertBody(),
+                            prayerTimeText: timeStr,
+                          );
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: tc.primary,
+                          side: BorderSide(
+                              color: tc.primary.withValues(alpha: 0.4)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 11),
+                        ),
+                        icon: const Icon(Icons.vibration_rounded, size: 17),
+                        label: const Text(
+                          'Uji Pop-up',
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: tc.primaryBg,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () async {
+                            if (enabled) {
+                              await PrayerReminderService.instance
+                                  .requestNotificationPermission();
+                            }
+                            final updatedRule = previewRule;
+                            final idx = _reminders
+                                .indexWhere((r) => r.id == updatedRule.id);
+                            final nextList =
+                                List<PrayerReminderRule>.from(_reminders);
+                            if (idx >= 0) {
+                              nextList[idx] = updatedRule;
+                            } else {
+                              nextList.add(updatedRule);
+                            }
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            await _saveAndSyncReminders(nextList);
+
+                            if (enabled && mounted) {
+                              final canExact = await PrayerReminderService
+                                  .instance
+                                  .canScheduleExactAlarms();
+                              if (!canExact && mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                        'Izinkan alarm tepat waktu agar pop-up tepat menit saat layar mati.'),
+                                    action: SnackBarAction(
+                                      label: 'Izinkan',
+                                      onPressed: () => PrayerReminderService
+                                          .instance
+                                          .openExactAlarmSettings(),
+                                    ),
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                          child: const Text(
+                            'Simpan Timer',
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // ============================================================
+  // MODAL + TAMBAH WAKTU SALAT (SALAT MALAM, DHUHA, DLL)
+  // ============================================================
+  void _showAddCustomPrayerSheet(DailyPrayerSchedule schedule) {
+    final dhuhaSuggested = PrayerCalculator.suggestedDhuhaTime(schedule);
+    final tahajudSuggested = _tomorrowSchedule != null
+        ? PrayerCalculator.suggestedTahajudTime(schedule, _tomorrowSchedule!)
+        : DateTime(schedule.date.year, schedule.date.month, schedule.date.day,
+            3, 15);
+
+    String presetKey = 'tahajud';
+    final nameCtrl = TextEditingController(text: 'Shalat Malam (Tahajud)');
+    TimeOfDay selectedTime = TimeOfDay(
+      hour: tahajudSuggested.hour,
+      minute: tahajudSuggested.minute,
+    );
+    int minutesBefore = 5;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: tc.bg1,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              16,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Tambah Waktu Salat',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w500,
+                      color: tc.tx1,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Shalat Malam'),
+                        selected: presetKey == 'tahajud',
+                        selectedColor: tc.primary.withValues(alpha: 0.16),
+                        onSelected: (_) => setModalState(() {
+                          presetKey = 'tahajud';
+                          nameCtrl.text = 'Shalat Malam (Tahajud)';
+                          selectedTime = TimeOfDay(
+                            hour: tahajudSuggested.hour,
+                            minute: tahajudSuggested.minute,
+                          );
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Shalat Dhuha'),
+                        selected: presetKey == 'dhuha',
+                        selectedColor: tc.primary.withValues(alpha: 0.16),
+                        onSelected: (_) => setModalState(() {
+                          presetKey = 'dhuha';
+                          nameCtrl.text = 'Shalat Dhuha';
+                          selectedTime = TimeOfDay(
+                            hour: dhuhaSuggested.hour,
+                            minute: dhuhaSuggested.minute,
+                          );
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Shalat Witir'),
+                        selected: presetKey == 'witir',
+                        selectedColor: tc.primary.withValues(alpha: 0.16),
+                        onSelected: (_) => setModalState(() {
+                          presetKey = 'witir';
+                          nameCtrl.text = 'Shalat Witir';
+                          selectedTime = const TimeOfDay(hour: 20, minute: 30);
+                        }),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Lainnya'),
+                        selected: presetKey == 'custom',
+                        selectedColor: tc.primary.withValues(alpha: 0.16),
+                        onSelected: (_) => setModalState(() {
+                          presetKey = 'custom';
+                          nameCtrl.clear();
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nameCtrl,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 13.5,
+                      color: tc.tx1,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'Nama Waktu Salat',
+                      hintText: 'Mis. Shalat Dhuha, Rawatib, Hajat',
+                      filled: true,
+                      fillColor: tc.bg2,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: tc.bd),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  InkWell(
+                    onTap: () async {
+                      final picked = await showTimePicker(
+                        context: ctx,
+                        initialTime: selectedTime,
+                      );
+                      if (picked != null) {
+                        setModalState(() => selectedTime = picked);
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: tc.bg2,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: tc.bd),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Jam Salat',
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 13,
+                              color: tc.tx2,
+                            ),
+                          ),
+                          Text(
+                            '${selectedTime.hour.toString().padLeft(2, '0')}:${selectedTime.minute.toString().padLeft(2, '0')}',
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              color: tc.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Ingatkan Sebelum Waktu',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: tc.tx2,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [0, 5, 10, 15, 30].map((m) {
+                      final sel = minutesBefore == m;
+                      return ChoiceChip(
+                        label: Text(m == 0 ? 'Tepat' : '$m menit'),
+                        selected: sel,
+                        selectedColor: tc.primary.withValues(alpha: 0.16),
+                        onSelected: (_) =>
+                            setModalState(() => minutesBefore = m),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: tc.primaryBg,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () async {
+                        final label = nameCtrl.text.trim().isEmpty
+                            ? 'Shalat Sunnah'
+                            : nameCtrl.text.trim();
+                        await PrayerReminderService.instance
+                            .requestNotificationPermission();
+                        final newRule = PrayerReminderRule(
+                          id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
+                          label: label,
+                          enabled: true,
+                          minutesBefore: minutesBefore,
+                          isCustom: true,
+                          hour: selectedTime.hour,
+                          minute: selectedTime.minute,
+                          presetKey: presetKey,
+                        );
+                        final nextList = [
+                          ..._reminders,
+                          newRule,
+                        ];
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        await _saveAndSyncReminders(nextList);
+                      },
+                      child: const Text(
+                        'Simpan & Aktifkan Pengingat',
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showInAppIosPopup({
+    required String title,
+    required String body,
+    required String timeText,
+  }) {
+    if (!mounted) return;
+    HapticFeedback.mediumImpact();
+    _activePopupOverlay?.remove();
+    _activePopupOverlay = null;
+
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => _IosPrayerPopupBanner(
+        title: title,
+        body: body,
+        timeText: timeText,
+        onDismiss: () {
+          if (_activePopupOverlay == entry) {
+            _activePopupOverlay?.remove();
+            _activePopupOverlay = null;
+          }
+        },
+      ),
+    );
+    _activePopupOverlay = entry;
+    overlay.insert(entry);
   }
 
   // ============================================================
@@ -1758,6 +2745,197 @@ class _LocationPickerSheetState extends State<_LocationPickerSheet> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// IN-APP iOS-27 STYLE FLOATING ANIMATED GLASS POPUP BANNER
+// ============================================================
+class _IosPrayerPopupBanner extends StatefulWidget {
+  final String title;
+  final String body;
+  final String timeText;
+  final VoidCallback onDismiss;
+
+  const _IosPrayerPopupBanner({
+    required this.title,
+    required this.body,
+    required this.timeText,
+    required this.onDismiss,
+  });
+
+  @override
+  State<_IosPrayerPopupBanner> createState() => _IosPrayerPopupBannerState();
+}
+
+class _IosPrayerPopupBannerState extends State<_IosPrayerPopupBanner>
+    with TickerProviderStateMixin {
+  late final AnimationController _enterCtrl;
+  late final AnimationController _floatCtrl;
+  late final Animation<Offset> _slideAnim;
+  late final Animation<double> _scaleAnim;
+  late final Animation<double> _floatOffset;
+  late final Animation<double> _breathScale;
+  Timer? _autoTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _enterCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
+    _slideAnim = Tween<Offset>(
+      begin: const Offset(0, -0.55),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOutBack));
+    _scaleAnim = Tween<double>(begin: 0.9, end: 1.0).animate(
+      CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOutBack),
+    );
+
+    _floatCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1450),
+    )..repeat(reverse: true);
+    _floatOffset = Tween<double>(begin: 0.0, end: 4.5).animate(
+      CurvedAnimation(parent: _floatCtrl, curve: Curves.easeInOut),
+    );
+    _breathScale = Tween<double>(begin: 1.0, end: 1.015).animate(
+      CurvedAnimation(parent: _floatCtrl, curve: Curves.easeInOut),
+    );
+
+    _enterCtrl.forward();
+    _autoTimer = Timer(const Duration(seconds: 8), _dismiss);
+  }
+
+  Future<void> _dismiss() async {
+    _autoTimer?.cancel();
+    if (!mounted) return;
+    await _enterCtrl.reverse();
+    widget.onDismiss();
+  }
+
+  @override
+  void dispose() {
+    _autoTimer?.cancel();
+    _enterCtrl.dispose();
+    _floatCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final topPad = MediaQuery.of(context).viewPadding.top + 10;
+    return Positioned(
+      top: topPad,
+      left: 16,
+      right: 16,
+      child: Material(
+        color: Colors.transparent,
+        child: SlideTransition(
+          position: _slideAnim,
+          child: ScaleTransition(
+            scale: _scaleAnim,
+            child: AnimatedBuilder(
+              animation: _floatCtrl,
+              builder: (_, child) => Transform.translate(
+                offset: Offset(0, _floatOffset.value),
+                child: Transform.scale(
+                  scale: _breathScale.value,
+                  child: child,
+                ),
+              ),
+              child: GestureDetector(
+                onTap: _dismiss,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xF0102A21),
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(
+                      color: const Color(0x557ECBA8),
+                      width: 1.1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.34),
+                        blurRadius: 22,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF7ECBA8),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              widget.timeText.isNotEmpty
+                                  ? '${widget.title} · ${widget.timeText}'
+                                  : widget.title,
+                              style: const TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFFA8E6C9),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Text(
+                              'Siap',
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        widget.body,
+                        style: const TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          color: Colors.white,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

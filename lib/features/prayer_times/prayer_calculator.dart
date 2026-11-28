@@ -50,6 +50,30 @@ class NextPrayerInfo {
   });
 }
 
+class CurrentPrayerInfo {
+  final String key;
+  final String label;
+  final bool isFardhuActive;
+  final DateTime startTime;
+  final DateTime nextBoundaryTime;
+  final String nextBoundaryLabel;
+  final Duration elapsed;
+  final Duration remainingToBoundary;
+  final double progress;
+
+  const CurrentPrayerInfo({
+    required this.key,
+    required this.label,
+    required this.isFardhuActive,
+    required this.startTime,
+    required this.nextBoundaryTime,
+    required this.nextBoundaryLabel,
+    required this.elapsed,
+    required this.remainingToBoundary,
+    required this.progress,
+  });
+}
+
 /// Kalkulator jadwal salat offline berbasis astronomi matahari (murni Dart).
 /// Digunakan sebagai fallback bila cache Kemenag belum tersedia atau saat
 /// pengguna berada di luar Indonesia / memilih mode perhitungan lokal.
@@ -139,6 +163,126 @@ class PrayerCalculator {
       remaining: nextSubuh.difference(now),
       progress: progress,
     );
+  }
+
+  /// Menentukan waktu salat yang sedang berlangsung saat ini beserta selisih
+  /// waktu yang sudah berlalu dan waktu tersisa menuju batas/salat berikutnya.
+  static CurrentPrayerInfo currentPrayer({
+    required DateTime now,
+    required DailyPrayerSchedule yesterday,
+    required DailyPrayerSchedule today,
+    required DailyPrayerSchedule tomorrow,
+  }) {
+    CurrentPrayerInfo buildWindow({
+      required String key,
+      required String label,
+      required bool isFardhuActive,
+      required DateTime start,
+      required DateTime end,
+      required String nextBoundaryLabel,
+    }) {
+      final totalSeconds = end.difference(start).inSeconds;
+      final elapsed = now.difference(start);
+      final remaining = end.difference(now);
+      final progress = totalSeconds > 0
+          ? (elapsed.inSeconds / totalSeconds).clamp(0.0, 1.0)
+          : 0.0;
+      return CurrentPrayerInfo(
+        key: key,
+        label: label,
+        isFardhuActive: isFardhuActive,
+        startTime: start,
+        nextBoundaryTime: end,
+        nextBoundaryLabel: nextBoundaryLabel,
+        elapsed: elapsed.isNegative ? Duration.zero : elapsed,
+        remainingToBoundary: remaining.isNegative ? Duration.zero : remaining,
+        progress: progress,
+      );
+    }
+
+    if (now.isBefore(today.subuh)) {
+      return buildWindow(
+        key: 'isya',
+        label: 'Isya',
+        isFardhuActive: true,
+        start: yesterday.isya,
+        end: today.subuh,
+        nextBoundaryLabel: 'Subuh',
+      );
+    }
+    if (now.isBefore(today.terbit)) {
+      return buildWindow(
+        key: 'subuh',
+        label: 'Subuh',
+        isFardhuActive: true,
+        start: today.subuh,
+        end: today.terbit,
+        nextBoundaryLabel: 'Terbit',
+      );
+    }
+    if (now.isBefore(today.dzuhur)) {
+      return buildWindow(
+        key: 'dhuha',
+        label: 'Dhuha',
+        isFardhuActive: false,
+        start: today.terbit,
+        end: today.dzuhur,
+        nextBoundaryLabel: 'Dzuhur',
+      );
+    }
+    if (now.isBefore(today.ashar)) {
+      return buildWindow(
+        key: 'dzuhur',
+        label: 'Dzuhur',
+        isFardhuActive: true,
+        start: today.dzuhur,
+        end: today.ashar,
+        nextBoundaryLabel: 'Ashar',
+      );
+    }
+    if (now.isBefore(today.maghrib)) {
+      return buildWindow(
+        key: 'ashar',
+        label: 'Ashar',
+        isFardhuActive: true,
+        start: today.ashar,
+        end: today.maghrib,
+        nextBoundaryLabel: 'Maghrib',
+      );
+    }
+    if (now.isBefore(today.isya)) {
+      return buildWindow(
+        key: 'maghrib',
+        label: 'Maghrib',
+        isFardhuActive: true,
+        start: today.maghrib,
+        end: today.isya,
+        nextBoundaryLabel: 'Isya',
+      );
+    }
+    return buildWindow(
+      key: 'isya',
+      label: 'Isya',
+      isFardhuActive: true,
+      start: today.isya,
+      end: tomorrow.subuh,
+      nextBoundaryLabel: 'Subuh',
+    );
+  }
+
+  /// Perkiraan awal waktu Dhuha (~20 menit setelah terbit matahari).
+  static DateTime suggestedDhuhaTime(DailyPrayerSchedule schedule) =>
+      schedule.terbit.add(const Duration(minutes: 20));
+
+  /// Perkiraan awal sepertiga malam terakhir untuk Salat Malam / Tahajud.
+  static DateTime suggestedTahajudTime(
+    DailyPrayerSchedule eveningSchedule,
+    DailyPrayerSchedule nextMorningSchedule,
+  ) {
+    final nightDuration =
+        nextMorningSchedule.subuh.difference(eveningSchedule.maghrib);
+    final twoThirdsSeconds = (nightDuration.inSeconds * 2) ~/ 3;
+    return eveningSchedule.maghrib.add(Duration(seconds: twoThirdsSeconds));
   }
 
   static (double fajr, double isha, int? ishaMinutes, int ihtiyat) _methodParams(

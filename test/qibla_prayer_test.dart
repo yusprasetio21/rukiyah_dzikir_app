@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rukiyah_dzikir/features/prayer_times/kemenag_prayer_service.dart';
 import 'package:rukiyah_dzikir/features/prayer_times/prayer_calculator.dart';
+import 'package:rukiyah_dzikir/features/prayer_times/prayer_reminder_service.dart';
 import 'package:rukiyah_dzikir/features/prayer_times/prayer_settings.dart';
 import 'package:rukiyah_dzikir/features/qibla/qibla_calculator.dart';
 import 'package:rukiyah_dzikir/features/qibla_prayer/qibla_prayer_screen.dart';
@@ -76,6 +77,36 @@ void main() {
       );
       expect(nextAfterIsya.key, 'subuh');
       expect(nextAfterIsya.targetTime, tomorrow.subuh);
+
+      final yesterday = PrayerCalculator.calculate(
+        lat: -6.5971,
+        lng: 106.8060,
+        date: date.subtract(const Duration(days: 1)),
+        settings: settings,
+        timezoneHours: 7.0,
+      );
+      final maghribNow = today.maghrib.add(const Duration(minutes: 20));
+      final currentAtMaghrib = PrayerCalculator.currentPrayer(
+        now: maghribNow,
+        yesterday: yesterday,
+        today: today,
+        tomorrow: tomorrow,
+      );
+      expect(currentAtMaghrib.key, 'maghrib');
+      expect(currentAtMaghrib.label, 'Maghrib');
+      expect(currentAtMaghrib.elapsed.inMinutes, 20);
+      expect(currentAtMaghrib.nextBoundaryLabel, 'Isya');
+
+      const maghribRule = PrayerReminderRule(
+        id: 'maghrib',
+        label: 'Maghrib',
+        enabled: true,
+        minutesBefore: 5,
+      );
+      expect(
+        maghribRule.buildAlertBody(),
+        '5 menit lagi waktu salat Maghrib, yuk bersiap',
+      );
     });
   });
 
@@ -150,7 +181,7 @@ void main() {
   });
 
   group('QiblaPrayerScreen UI & Dzikir integration', () {
-    testWidgets('renders compact 124dp compass and dominant next-prayer card',
+    testWidgets('renders compact 124dp compass, current prayer hero card, next countdown card, timer buttons, and custom prayer button',
         (tester) async {
       SharedPreferences.setMockInitialValues({
         'qibla_user_location_v1': json.encode(const UserLocation(
@@ -180,10 +211,13 @@ void main() {
 
       expect(find.text('Arah Kiblat'), findsOneWidget);
       expect(find.text('Jadwal Salat'), findsOneWidget);
-      expect(find.text('MENUJU WAKTU BERIKUTNYA'), findsOneWidget);
+      expect(find.text('WAKTU SALAT SAAT INI'), findsOneWidget);
+      expect(find.text('Waktu Salat Berikutnya'), findsOneWidget);
       expect(find.text('True North'), findsOneWidget);
       expect(find.text('Subuh'), findsOneWidget);
       expect(find.text('Isya'), findsOneWidget);
+      expect(find.text('Timer'), findsNWidgets(5));
+      expect(find.text('Tambah Waktu Salat (Malam, Dhuha, dll)'), findsOneWidget);
       expect(find.textContaining('295.'), findsOneWidget);
 
       final compassBoxes = tester
