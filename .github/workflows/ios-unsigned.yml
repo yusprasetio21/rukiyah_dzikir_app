@@ -1,0 +1,51 @@
+name: iOS Unsigned Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: stable
+          cache: true
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Build unsigned iOS app
+        run: |
+          set -e
+          flutter build ios --config-only --release --no-codesign
+          xcodebuild \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/ios_derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          APP=build/ios_derived/Build/Products/Release-iphoneos/Runner.app
+          du -sh "$APP"
+          find "$APP" -maxdepth 2 | head -40
+          test "$(du -sm "$APP" | cut -f1)" -gt 5
+          mkdir -p build/ios/ipa/Payload
+          cp -R "$APP" build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -qry rukiyah_dzikir_unsigned.ipa Payload
+          ls -lh rukiyah_dzikir_unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rukiyah-dzikir-ipa
+          path: build/ios/ipa/rukiyah_dzikir_unsigned.ipa
