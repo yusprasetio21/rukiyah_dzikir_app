@@ -110,11 +110,12 @@ void main() {
 
     expect(find.text('Al-Baqarah 1–5'), findsOneWidget);
 
-    // Al-Baqarah menampilkan Bismillah terpisah (Bismillāhir Raḥmānir Raḥīm)
-    // dan ayat 1 Al-Baqarah hanya "الٓمٓ" (bukan menempel dengan Bismillah)
+    // Al-Baqarah menampilkan Bismillah terpisah gaya Dzikir (بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ)
+    // dengan penanda ayat ornate ﴿١﴾ dan ayat 1 Al-Baqarah hanya "الٓمٓ" (tidak menempel dengan Bismillah)
     final allRichTexts = tester.widgetList<RichText>(find.byType(RichText)).toList();
     final combined = allRichTexts.map((r) => r.text.toPlainText()).join('\n');
-    expect(find.text('Bismillāhir Raḥmānir Raḥīm'), findsWidgets);
+    expect(find.text('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ'), findsWidgets);
+    expect(combined.contains('﴿١﴾'), isTrue);
     expect(combined.contains('الٓمٓ'), isTrue);
     expect(combined.contains('بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ الٓمٓ'), isFalse);
   });

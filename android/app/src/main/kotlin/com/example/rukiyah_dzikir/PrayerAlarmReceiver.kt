@@ -25,7 +25,7 @@ object PrayerSoundPlayer {
     private val handler = Handler(Looper.getMainLooper())
     private val stopRunnable = Runnable { stop() }
 
-    fun play(context: Context, soundType: String, customSoundUri: String, maxMillis: Long = 16_000L) {
+    fun play(context: Context, soundType: String, customSoundUri: String, maxMillis: Long = 0L) {
         stop()
         try {
             val mp = MediaPlayer()
@@ -39,6 +39,7 @@ object PrayerSoundPlayer {
             mp.setAudioAttributes(attrs)
 
             var prepared = false
+            var effectiveMaxMillis = maxMillis
             when (soundType) {
                 "taawwudz" -> {
                     val afd = context.assets.openFd("flutter_assets/assets/audio/taawwudz.mp3")
@@ -48,10 +49,39 @@ object PrayerSoundPlayer {
                     prepared = true
                 }
 
+                "adzanMakkah" -> {
+                    val afd = context.assets.openFd("flutter_assets/assets/audio/adzan_makkah.mp3")
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                    mp.prepare()
+                    // Putar adzan sampai selesai penuh (OnCompletionListener), tanpa dipotong
+                    effectiveMaxMillis = 0L
+                    prepared = true
+                }
+
+                "adzanMadinah" -> {
+                    val afd = context.assets.openFd("flutter_assets/assets/audio/adzan_madinah.mp3")
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                    mp.prepare()
+                    effectiveMaxMillis = 0L
+                    prepared = true
+                }
+
+                "adzanLebanon" -> {
+                    val afd = context.assets.openFd("flutter_assets/assets/audio/adzan_lebanon.mp3")
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                    mp.prepare()
+                    effectiveMaxMillis = 0L
+                    prepared = true
+                }
+
                 "customFile" -> {
                     if (customSoundUri.isNotEmpty()) {
                         mp.setDataSource(context, Uri.parse(customSoundUri))
                         mp.prepare()
+                        if (effectiveMaxMillis <= 0L) effectiveMaxMillis = 180_000L
                         prepared = true
                     }
                 }
@@ -62,6 +92,7 @@ object PrayerSoundPlayer {
                     if (alarmUri != null) {
                         mp.setDataSource(context, alarmUri)
                         mp.prepare()
+                        if (effectiveMaxMillis <= 0L) effectiveMaxMillis = 20_000L
                         prepared = true
                     }
                 }
@@ -71,6 +102,7 @@ object PrayerSoundPlayer {
                     if (notifUri != null) {
                         mp.setDataSource(context, notifUri)
                         mp.prepare()
+                        if (effectiveMaxMillis <= 0L) effectiveMaxMillis = 15_000L
                         prepared = true
                     }
                 }
@@ -88,7 +120,9 @@ object PrayerSoundPlayer {
             }
             mp.start()
             mediaPlayer = mp
-            handler.postDelayed(stopRunnable, maxMillis)
+            if (effectiveMaxMillis > 0L) {
+                handler.postDelayed(stopRunnable, effectiveMaxMillis)
+            }
         } catch (_: Exception) {
             stop()
             // Fallback ke nada notifikasi standar jika URI file custom tidak terbaca

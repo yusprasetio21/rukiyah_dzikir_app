@@ -28,7 +28,7 @@ class PrayerPopupActivity : Activity() {
     private var floatAnimator: ObjectAnimator? = null
     private var pulseXAnimator: ObjectAnimator? = null
     private var pulseYAnimator: ObjectAnimator? = null
-    private val autoDismissRunnable = Runnable { finishSmoothly() }
+    private val autoDismissRunnable = Runnable { finishSmoothly(stopAudio = false) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -186,12 +186,14 @@ class PrayerPopupActivity : Activity() {
         }, 430L)
     }
 
-    private fun finishSmoothly() {
+    private fun finishSmoothly(stopAudio: Boolean = true) {
         handler.removeCallbacks(autoDismissRunnable)
         floatAnimator?.cancel()
         pulseXAnimator?.cancel()
         pulseYAnimator?.cancel()
-        PrayerSoundPlayer.stop()
+        if (stopAudio) {
+            PrayerSoundPlayer.stop()
+        }
         PrayerAlarmReceiver.cancelVibration(applicationContext)
         finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

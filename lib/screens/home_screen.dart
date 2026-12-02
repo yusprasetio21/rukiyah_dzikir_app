@@ -1,23 +1,25 @@
 // lib/screens/home_screen.dart
+import 'dart:async';
+import 'dart:io';
+
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'dart:io';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
 
-import '../app_config.dart';
 import '../app_theme.dart';
-import '../main.dart';
 import '../data/app_data.dart';
-import '../services/preferences_service.dart';
-import '../services/quran_cache_service.dart';
 import '../features/prayer_times/kemenag_prayer_service.dart';
 import '../features/prayer_times/prayer_reminder_service.dart';
 import '../features/prayer_times/prayer_settings.dart';
+import '../main.dart';
+import '../services/preferences_service.dart';
+import '../services/quran_cache_service.dart';
 import '../shared/location/location_service.dart';
 import 'ayat_screen.dart';
-import 'mushaf_screen.dart';
 import 'doa_screen.dart';
 import 'dzikir_screen.dart';
+import 'mushaf_screen.dart';
 import 'notes_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -28,42 +30,131 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
+class _HomeScreenState extends State<HomeScreen> {
+  static const int _tabCount = 5;
+
   int _tab = 0;
   late String _theme;
   String _fontSize = 'M';
-  // network status not stored locally here
   bool _isPreCaching = false;
   int _cacheProgress = 0;
   int _cacheTotal = 0;
+  bool _isLowMemoryDevice = false;
+  bool _cacheInitialized = false;
 
-  BannerAd? _banner;
-  bool _bannerLoaded = false;
-
-  late List<Widget> _screens;
+  // Lazy-initialized tab widgets: hanya Tab 0 (Ruqyah) dibuat saat startup.
+  // Tab lain baru dibuat saat pertama kali dibuka agar cold start super cepat
+  // dan hemat RAM pada Android/iOS lawas.
+  late final List<Widget?> _screens = List<Widget?>.filled(_tabCount, null);
 
   @override
   void initState() {
     super.initState();
     _theme = widget.currentTheme;
     _fontSize = PreferencesService.instance.fontSize;
-    _checkOnline();
+    _screens[0] = _buildScreenAt(0);
 
+    // Biarkan frame pertama tampil & stabil dulu sebelum menjalankan task latar belakang
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (AppConfig.enableAds) {
-        _initBanner();
-      }
-      _initCacheAndPreload(); // Panggil di sini
-      _syncPrayerAlarmsOnLaunch();
+      Future.delayed(const Duration(milliseconds: 450), () {
+        if (!mounted) return;
+        _initCacheAndPreload();
+      });
+      Future.delayed(const Duration(milliseconds: 800), () {
+        if (!mounted) return;
+        _syncPrayerAlarmsOnLaunch();
+      });
     });
-
-    _screens = _buildScreens();
   }
 
-  @override
-  void dispose() {
-    _banner?.dispose();
-    super.dispose();
+  /// Detect low-memory device (Android: <= 3GB RAM / API < 29 / Go, iOS: <= 3GB RAM / 6s-7-8-SE1-X)
+  Future<void> _detectLowMemoryDevice() async {
+    try {
+      if (Platform.isAndroid) {
+        final info = await DeviceInfoPlugin().androidInfo;
+        final sdkInt = info.version.sdkInt;
+        final model = info.model.toLowerCase();
+        final ramMb = info.physicalRamSize;
+        _isLowMemoryDevice = info.isLowRamDevice ||
+            (ramMb > 0 && ramMb <= 3072) ||
+            sdkInt < 29 ||
+            _isAndroidLowMemoryModel(model);
+      } else if (Platform.isIOS) {
+        final info = await DeviceInfoPlugin().iosInfo;
+        final model = info.utsname.machine.toLowerCase();
+        final ramMb = info.physicalRamSize;
+        _isLowMemoryDevice =
+            (ramMb > 0 && ramMb <= 3072) || _isIosLowMemoryModel(model);
+      }
+      if (kDebugMode && _isLowMemoryDevice) {
+        debugPrint('⚠️ Low-memory device detected: $_isLowMemoryDevice');
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('⚠️ Device info error: $e');
+      }
+    }
+  }
+
+  bool _isAndroidLowMemoryModel(String model) {
+    const lowMemKeywords = [
+      'go edition',
+      'android go',
+      'lite',
+      'mini',
+      'a0',
+      'a1',
+      'a2',
+      'a3',
+      'a5',
+      'a7',
+      'a10',
+      'a20',
+      'a30',
+      'redmi 7',
+      'redmi 8',
+      'redmi 9',
+      'redmi 9a',
+      'redmi 9c',
+      'poco m3',
+      'poco m4',
+      'poco m5',
+      'moto e',
+      'moto g7',
+      'moto g8',
+      'moto g9',
+      'nokia 1',
+      'nokia 2',
+      'nokia 3',
+      'nokia 4',
+      'nokia 5',
+      'nokia 6',
+    ];
+    return lowMemKeywords.any(model.contains);
+  }
+
+  bool _isIosLowMemoryModel(String model) {
+    // iPhone 6s/6s+, SE 1st gen, 7/7+, 8/8+, X, SE 2nd gen, iPad 2-3GB RAM
+    const lowMemModels = [
+      'iphone8,1',
+      'iphone8,2',
+      'iphone8,4',
+      'iphone9,1',
+      'iphone9,2',
+      'iphone9,3',
+      'iphone9,4',
+      'iphone10,1',
+      'iphone10,2',
+      'iphone10,3',
+      'iphone10,4',
+      'iphone10,5',
+      'iphone10,6',
+      'iphone12,8',
+      'ipad5,',
+      'ipad6,',
+      'ipad7,',
+    ];
+    return lowMemModels.any(model.contains);
   }
 
   Future<void> _syncPrayerAlarmsOnLaunch() async {
@@ -97,174 +188,158 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     } catch (_) {}
   }
 
-  // ============ CACHE INITIALIZATION ============
+  // ============ CACHE INITIALIZATION (LAZY & MEMORY-AWARE) ============
   Future<void> _initCacheAndPreload() async {
+    if (_cacheInitialized) return;
+    _cacheInitialized = true;
+
     try {
-      // 1. Init cache service (load existing cache ke memory)
-      await QuranCacheService.instance.initCache();
-      
-      // 2. Cek apakah perlu pre-cache
-      await _checkAndPreCache();
+      // Pastikan status low-memory terdeteksi SEBELUM inisialisasi cache
+      await _detectLowMemoryDevice();
+      if (!mounted) return;
+
+      // 1. Init cache service (ringan: hanya setup direktori & batas LRU, tanpa
+      //    membaca ribuan file JSON maupun quran_all.json saat startup)
+      await QuranCacheService.instance
+          .initCache(lowMemoryMode: _isLowMemoryDevice);
+      if (!mounted) return;
+
+      // 2. Pre-cache ayat ruqyah hanya pada device dengan RAM cukup
+      if (!_isLowMemoryDevice) {
+        await _checkAndPreCache();
+      } else if (kDebugMode) {
+        debugPrint('⚠️ Skipping pre-cache on low-memory device');
+      }
     } catch (e) {
-      print('⚠️ Cache init error: $e');
+      if (kDebugMode) {
+        debugPrint('⚠️ Cache init error: $e');
+      }
     }
   }
 
   Future<void> _checkAndPreCache() async {
     final edition = PreferencesService.instance.lang;
-    
-    // Cek apakah semua ayat sudah di-cache
+
     bool allCached = true;
     for (final item in kRuqyah) {
       final surah = item['surah'] as int;
       final from = item['from'] as int;
       final to = item['to'] as int;
-      
+
       final available = await QuranCacheService.instance.isAvailableOffline(
-        surah, 
-        from, 
-        to, 
-        edition
+        surah,
+        from,
+        to,
+        edition,
       );
-      
+
       if (!available) {
         allCached = false;
         break;
       }
     }
-    
-    // Kalau sudah semua di-cache, tidak perlu pre-cache lagi
-    if (allCached) {
-      print('✅ All ayat already cached!');
-      return;
-    }
-    
-    // Kalau belum, mulai pre-cache di background
-    print('🔄 Starting pre-cache...');
-    setState(() {
-      _isPreCaching = true;
-      _cacheProgress = 0;
-    });
-    
-    // Hitung total untuk progress
+
+    if (allCached) return;
+
     int total = 0;
     for (final item in kRuqyah) {
       final from = item['from'] as int;
       final to = item['to'] as int;
       total += (to - from + 1);
     }
-    _cacheTotal = total;
-    
-    // Jalankan pre-cache dengan progress
+
+    if (!mounted) return;
+    setState(() {
+      _isPreCaching = true;
+      _cacheProgress = 0;
+      _cacheTotal = total;
+    });
+
     await QuranCacheService.instance.preCacheRuqyah(
-      kRuqyah, 
+      kRuqyah,
       edition,
-      onProgress: (done, total) {
-        if (mounted) {
+      onProgress: (done, totalCount) {
+        if (!mounted) return;
+        // Throttle rebuild agar UI tetap responsif saat background download
+        if (done == totalCount || done % 4 == 0) {
           setState(() {
             _cacheProgress = done;
-            _cacheTotal = total;
+            _cacheTotal = totalCount;
           });
         }
       },
     );
-    
+
     if (mounted) {
       setState(() {
         _isPreCaching = false;
         _cacheProgress = _cacheTotal;
       });
-      print('✅ Pre-cache complete!');
     }
   }
 
-  // ============ NETWORK CHECK ============
-  Future<void> _checkOnline() async {
-    try {
-      final r = await InternetAddress.lookup('api.alquran.cloud')
-          .timeout(const Duration(seconds: 5));
-      print('Network check: ${r.isNotEmpty}');
-    } catch (_) {
-      print('Network check failed');
+  // ============ SCREENS (LAZY) ============
+  Widget _buildScreenAt(int index) {
+    switch (index) {
+      case 0:
+        return AyatScreen(
+          themeStr: _theme,
+          fontSize: _fontSize,
+          onThemeChange: _setTheme,
+          onFontChange: _setFont,
+        );
+      case 1:
+        return MushafScreen(
+          themeStr: _theme,
+          fontSize: _fontSize,
+          onThemeChange: _setTheme,
+          onFontChange: _setFont,
+        );
+      case 2:
+        return DoaScreen(
+          themeStr: _theme,
+          fontSize: _fontSize,
+          onThemeChange: _setTheme,
+          onFontChange: _setFont,
+        );
+      case 3:
+        return DzikirScreen(
+          themeStr: _theme,
+          fontSize: _fontSize,
+          onThemeChange: _setTheme,
+          onFontChange: _setFont,
+        );
+      case 4:
+      default:
+        return NotesScreen(
+          themeStr: _theme,
+          onThemeChange: _setTheme,
+        );
     }
   }
-
-  // ============ AD BANNER ============
-  Future<void> _initBanner() async {
-    if (!AppConfig.enableAds || !mounted) return;
-
-    final id = Platform.isAndroid
-        ? 'ca-app-pub-3940256099942544/6300978111' // test ID
-        : 'ca-app-pub-3940256099942544/2934735716';
-
-    final width = MediaQuery.of(context).size.width.truncate();
-    final adSize =
-        await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(width);
-
-    if (adSize == null || !mounted) return;
-
-    _banner = BannerAd(
-      adUnitId: id,
-      size: adSize,
-      request: const AdRequest(),
-      listener: BannerAdListener(
-        onAdLoaded: (_) {
-          if (mounted) setState(() => _bannerLoaded = true);
-        },
-        onAdFailedToLoad: (ad, error) {
-          ad.dispose();
-          if (mounted) setState(() => _banner = null);
-        },
-      ),
-    )..load();
-  }
-
-  // ============ SCREENS ============
-  List<Widget> _buildScreens() => [
-        AyatScreen(
-          themeStr: _theme,
-          fontSize: _fontSize,
-          onThemeChange: _setTheme,
-          onFontChange: _setFont,
-        ),
-        MushafScreen(
-          themeStr: _theme,
-          fontSize: _fontSize,
-          onThemeChange: _setTheme,
-          onFontChange: _setFont,
-        ),
-        DoaScreen(
-          themeStr: _theme,
-          fontSize: _fontSize,
-          onThemeChange: _setTheme,
-          onFontChange: _setFont,
-        ),
-        DzikirScreen(
-          themeStr: _theme,
-          fontSize: _fontSize,
-          onThemeChange: _setTheme,
-          onFontChange: _setFont,
-        ),
-        NotesScreen(
-          themeStr: _theme,
-          onThemeChange: _setTheme,
-        ),
-      ];
 
   void _setTheme(String t) {
-    setState(() => _theme = t);
+    setState(() {
+      _theme = t;
+      for (int i = 0; i < _tabCount; i++) {
+        if (_screens[i] != null) {
+          _screens[i] = _buildScreenAt(i);
+        }
+      }
+    });
     RuqyahApp.of(context).setTheme(t);
-    _rebuildScreens();
   }
 
   void _setFont(String f) {
-    setState(() => _fontSize = f);
+    setState(() {
+      _fontSize = f;
+      for (int i = 0; i < _tabCount; i++) {
+        if (_screens[i] != null) {
+          _screens[i] = _buildScreenAt(i);
+        }
+      }
+    });
     PreferencesService.instance.saveFontSize(f);
-    _rebuildScreens();
-  }
-
-  void _rebuildScreens() {
-    setState(() => _screens = _buildScreens());
   }
 
   ThemeColors get tc => ThemeColors(_theme);
@@ -287,19 +362,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           resizeToAvoidBottomInset: true,
           body: Column(
             children: [
-              // ============ PROGRESS INDICATOR (opsional) ============
               if (_isPreCaching)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   color: tc.bg2,
                   child: Row(
                     children: [
                       const SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                        ),
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -308,20 +381,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                           children: [
                             Text(
                               'Mengunduh ayat offline...',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: tc.tx2,
-                              ),
+                              style: TextStyle(fontSize: 12, color: tc.tx2),
                             ),
                             const SizedBox(height: 4),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(4),
                               child: LinearProgressIndicator(
-                                value: _cacheTotal > 0 
-                                    ? _cacheProgress / _cacheTotal 
+                                value: _cacheTotal > 0
+                                    ? _cacheProgress / _cacheTotal
                                     : 0,
                                 backgroundColor: tc.bg3,
-                                valueColor: AlwaysStoppedAnimation<Color>(tc.primary),
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(tc.primary),
                                 minHeight: 4,
                               ),
                             ),
@@ -329,7 +400,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         ),
                       ),
                       Text(
-                        '${(_cacheProgress / _cacheTotal * 100).toInt()}%',
+                        '${_cacheTotal > 0 ? (_cacheProgress / _cacheTotal * 100).toInt() : 0}%',
                         style: TextStyle(
                           fontSize: 12,
                           color: tc.tx2,
@@ -339,20 +410,24 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     ],
                   ),
                 ),
-              
-              // ============ MAIN CONTENT ============
+
+              // ============ MAIN CONTENT (LAZY INDEXED STACK) ============
               Expanded(
                 child: IndexedStack(
                   index: _tab,
-                  children: _screens,
+                  children: List<Widget>.generate(_tabCount, (i) {
+                    final screen = _screens[i];
+                    if (screen == null) return const SizedBox.shrink();
+                    return TickerMode(
+                      enabled: i == _tab,
+                      child: screen,
+                    );
+                  }),
                 ),
               ),
 
               // ============ BOTTOM NAV ============
               _buildBottomNav(),
-
-              // ============ AD BANNER ============
-              _buildAdBanner(),
             ],
           ),
         ),
@@ -361,32 +436,32 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildBottomNav() {
-    final tabs = [
-      {
-        'icon': Icons.self_improvement_outlined,
-        'iconOn': Icons.self_improvement,
-        'label': 'Ruqyah',
-      },
-      {
-        'icon': Icons.menu_book_outlined,
-        'iconOn': Icons.menu_book,
-        'label': 'Al-Quran',
-      },
-      {
-        'icon': Icons.volunteer_activism_outlined,
-        'iconOn': Icons.volunteer_activism,
-        'label': 'Doa',
-      },
-      {
-        'icon': Icons.wb_sunny_outlined,
-        'iconOn': Icons.wb_sunny,
-        'label': 'Dzikir',
-      },
-      {
-        'icon': Icons.sticky_note_2_outlined,
-        'iconOn': Icons.sticky_note_2,
-        'label': 'Notes',
-      },
+    const tabs = [
+      (
+        icon: Icons.self_improvement_outlined,
+        iconOn: Icons.self_improvement,
+        label: 'Ruqyah',
+      ),
+      (
+        icon: Icons.menu_book_outlined,
+        iconOn: Icons.menu_book,
+        label: 'Al-Quran',
+      ),
+      (
+        icon: Icons.volunteer_activism_outlined,
+        iconOn: Icons.volunteer_activism,
+        label: 'Doa',
+      ),
+      (
+        icon: Icons.wb_sunny_outlined,
+        iconOn: Icons.wb_sunny,
+        label: 'Dzikir',
+      ),
+      (
+        icon: Icons.sticky_note_2_outlined,
+        iconOn: Icons.sticky_note_2,
+        label: 'Notes',
+      ),
     ];
 
     final bottomInset = MediaQuery.of(context).viewPadding.bottom;
@@ -405,10 +480,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               return Expanded(
                 child: InkWell(
                   onTap: () {
+                    if (i == _tab) return;
                     HapticFeedback.selectionClick();
-                            setState(() => _tab = i);
-                            // Rebuild screens to reset any embedded reader state
-                            _rebuildScreens();
+                    setState(() {
+                      _tab = i;
+                      _screens[i] ??= _buildScreenAt(i);
+                    });
                   },
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -426,19 +503,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       ),
                       const SizedBox(height: 6),
                       Icon(
-                        on
-                            ? tabs[i]['iconOn'] as IconData
-                            : tabs[i]['icon'] as IconData,
+                        on ? tabs[i].iconOn : tabs[i].icon,
                         color: on ? tc.primary : tc.tx3,
                         size: 24,
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        tabs[i]['label'] as String,
+                        tabs[i].label,
                         style: TextStyle(
                           fontSize: 10,
-                          fontWeight:
-                              on ? FontWeight.w600 : FontWeight.normal,
+                          fontWeight: on ? FontWeight.w600 : FontWeight.normal,
                           color: on ? tc.primary : tc.tx3,
                         ),
                       ),
@@ -453,19 +527,5 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ],
       ),
     );
-  }
-
-  Widget _buildAdBanner() {
-    if (!AppConfig.enableAds) return const SizedBox.shrink();
-    if (_bannerLoaded && _banner != null) {
-      return Center(
-        child: SizedBox(
-          width: _banner!.size.width.toDouble(),
-          height: _banner!.size.height.toDouble(),
-          child: AdWidget(ad: _banner!),
-        ),
-      );
-    }
-    return const SizedBox.shrink();
   }
 }

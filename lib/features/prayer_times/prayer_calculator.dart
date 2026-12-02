@@ -4,8 +4,10 @@ import 'prayer_settings.dart';
 
 class DailyPrayerSchedule {
   final DateTime date;
+  final DateTime? imsak;
   final DateTime subuh;
   final DateTime terbit;
+  final DateTime? dhuha;
   final DateTime dzuhur;
   final DateTime ashar;
   final DateTime maghrib;
@@ -15,8 +17,10 @@ class DailyPrayerSchedule {
 
   const DailyPrayerSchedule({
     required this.date,
+    this.imsak,
     required this.subuh,
     required this.terbit,
+    this.dhuha,
     required this.dzuhur,
     required this.ashar,
     required this.maghrib,
@@ -25,6 +29,12 @@ class DailyPrayerSchedule {
     required this.sourceLabel,
   });
 
+  DateTime get effectiveImsak =>
+      imsak ?? subuh.subtract(const Duration(minutes: 10));
+
+  DateTime get effectiveDhuha =>
+      dhuha ?? terbit.add(const Duration(minutes: 20));
+
   List<({String key, String label, DateTime time})> get fivePrayers => [
         (key: 'subuh', label: 'Subuh', time: subuh),
         (key: 'dzuhur', label: 'Dzuhur', time: dzuhur),
@@ -32,6 +42,112 @@ class DailyPrayerSchedule {
         (key: 'maghrib', label: 'Maghrib', time: maghrib),
         (key: 'isya', label: 'Isya', time: isya),
       ];
+}
+
+class HijriDateInfo {
+  final int day;
+  final int month;
+  final int year;
+  final String? displayOverride;
+
+  const HijriDateInfo({
+    required this.day,
+    required this.month,
+    required this.year,
+    this.displayOverride,
+  });
+
+  static const List<String> monthNamesId = [
+    'Muharram',
+    'Safar',
+    'Rabiul Awal',
+    'Rabiul Akhir',
+    'Jumadil Awal',
+    'Jumadil Akhir',
+    'Rajab',
+    "Sya'ban",
+    'Ramadhan',
+    'Syawal',
+    'Zulkaidah',
+    'Zulhijah',
+  ];
+
+  String get monthName =>
+      (month >= 1 && month <= 12) ? monthNamesId[month - 1] : '';
+
+  bool get isRamadhan => month == 9;
+
+  String get formatted =>
+      displayOverride ?? '$day $monthName $year H';
+}
+
+/// Konverter tanggal Masehi <-> Hijriah (algoritma tabular Kuwaiti) untuk
+/// penentuan perkiraan awal & rentang Ramadhan secara 100% offline.
+class HijriConverter {
+  HijriConverter._();
+
+  static HijriDateInfo fromGregorian(DateTime date) {
+    final d = DateTime(date.year, date.month, date.day);
+    final jd = _gregorianToJdn(d.year, d.month, d.day);
+    var l = jd - 1948440 + 10632;
+    final n = ((l - 1) / 10631).floor();
+    l = l - 10631 * n + 354;
+    final j = (((10985 - l) / 5316).floor()) *
+            (((50 * l) / 17719).floor()) +
+        ((l / 5670).floor()) * (((43 * l) / 15238).floor());
+    l = l -
+        (((30 - j) / 15).floor()) * (((17719 * j) / 50).floor()) -
+        ((j / 16).floor()) * (((15238 * j) / 43).floor()) +
+        29;
+    final month = ((24 * l) / 709).floor();
+    final day = l - ((709 * month) / 24).floor();
+    final year = 30 * n + j - 30;
+    return HijriDateInfo(day: day, month: month, year: year);
+  }
+
+  static DateTime hijriToGregorian(int hYear, int hMonth, int hDay) {
+    final jd = ((11 * hYear + 3) / 30).floor() +
+        354 * hYear +
+        30 * hMonth -
+        ((hMonth - 1) / 2).floor() +
+        hDay +
+        1948440 -
+        385;
+    return _jdnToGregorian(jd);
+  }
+
+  /// Tahun Hijriah Ramadhan terdekat (jika sudah lewat Ramadhan tahun ini,
+  /// mengarah ke Ramadhan tahun Hijriah berikutnya).
+  static int targetRamadhanHijriYear(DateTime now) {
+    final h = fromGregorian(now);
+    return h.month > 9 ? h.year + 1 : h.year;
+  }
+
+  static int _gregorianToJdn(int y, int m, int d) {
+    final a = ((14 - m) / 12).floor();
+    final yy = y + 4800 - a;
+    final mm = m + 12 * a - 3;
+    return d +
+        ((153 * mm + 2) / 5).floor() +
+        365 * yy +
+        (yy / 4).floor() -
+        (yy / 100).floor() +
+        (yy / 400).floor() -
+        32045;
+  }
+
+  static DateTime _jdnToGregorian(int jdn) {
+    final a = jdn + 32044;
+    final b = ((4 * a + 3) / 146097).floor();
+    final c = a - ((146097 * b) / 4).floor();
+    final d = ((4 * c + 3) / 1461).floor();
+    final e = c - ((1461 * d) / 4).floor();
+    final m = ((5 * e + 2) / 153).floor();
+    final day = e - ((153 * m + 2) / 5).floor() + 1;
+    final month = m + 3 - 12 * (m / 10).floor();
+    final year = 100 * b + d - 4800 + (m / 10).floor();
+    return DateTime(year, month, day);
+  }
 }
 
 class NextPrayerInfo {
@@ -129,10 +245,15 @@ class PrayerCalculator {
       return localDate.add(Duration(minutes: totalMinutes));
     }
 
+    final subuhDt = toDateTime(fajrHours, ihtiyat + settings.subuhOffset);
+    final terbitDt = toDateTime(sunriseHours, 0);
+
     return DailyPrayerSchedule(
       date: localDate,
-      subuh: toDateTime(fajrHours, ihtiyat + settings.subuhOffset),
-      terbit: toDateTime(sunriseHours, 0),
+      imsak: subuhDt.subtract(const Duration(minutes: 10)),
+      subuh: subuhDt,
+      terbit: terbitDt,
+      dhuha: terbitDt.add(const Duration(minutes: 20)),
       dzuhur: toDateTime(dhuhrHours, ihtiyat + settings.dzuhurOffset),
       ashar: toDateTime(asrHours, ihtiyat + settings.asharOffset),
       maghrib: toDateTime(maghribHours, ihtiyat + settings.maghribOffset),
@@ -190,8 +311,10 @@ class PrayerCalculator {
     final events = _buildTimeline(
       yesterday: DailyPrayerSchedule(
         date: today.date.subtract(const Duration(days: 1)),
+        imsak: today.effectiveImsak.subtract(const Duration(days: 1)),
         subuh: today.subuh.subtract(const Duration(days: 1)),
         terbit: today.terbit.subtract(const Duration(days: 1)),
+        dhuha: today.effectiveDhuha.subtract(const Duration(days: 1)),
         dzuhur: today.dzuhur.subtract(const Duration(days: 1)),
         ashar: today.ashar.subtract(const Duration(days: 1)),
         maghrib: today.maghrib.subtract(const Duration(days: 1)),
@@ -366,7 +489,7 @@ class PrayerCalculator {
 
   /// Perkiraan awal waktu Dhuha (~20 menit setelah terbit matahari).
   static DateTime suggestedDhuhaTime(DailyPrayerSchedule schedule) =>
-      schedule.terbit.add(const Duration(minutes: 20));
+      schedule.effectiveDhuha;
 
   /// Perkiraan awal sepertiga malam terakhir untuk Salat Malam / Tahajud.
   static DateTime suggestedTahajudTime(

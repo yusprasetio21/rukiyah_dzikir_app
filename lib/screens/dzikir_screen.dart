@@ -45,23 +45,30 @@ class _DzikirScreenState extends State<DzikirScreen> {
   bool _showTopBar = true;
   double _lastOffset = 0;
  
-  // Daftar ayat dengan info apakah perlu bismillah atau tidak
-  final List<Map<String, dynamic>> _ayatDzikirWajib = [
-    {"no": 5, "name": "Ayat Kursi", "surah": 2, "from": 255, "to": 255, "ref": "Al-Baqarah 255", "needBismillah": false},
+  // Daftar surat 3 Qul (Al-Ikhlas, Al-Falaq, An-Nas)
+  static const List<Map<String, dynamic>> _tigaQul = [
     {"no": 22, "name": "Al-Ikhlas", "surah": 112, "from": 1, "to": 4, "ref": "Al-Ikhlas 1–4", "needBismillah": true},
     {"no": 23, "name": "Al-Falaq", "surah": 113, "from": 1, "to": 5, "ref": "Al-Falaq 1–5", "needBismillah": true},
     {"no": 24, "name": "An-Nas", "surah": 114, "from": 1, "to": 6, "ref": "An-Nas 1–6", "needBismillah": true},
   ];
- 
-  final List<Map<String, dynamic>> _ayatKursiTigaQul = [
-    {"name": "Ayat Kursi", "surah": 2, "from": 255, "to": 255, "ref": "Al-Baqarah 255", "needBismillah": false},
-    {"name": "Al-Ikhlas", "surah": 112, "from": 1, "to": 4, "ref": "Al-Ikhlas 1–4", "needBismillah": true},
-    {"name": "Al-Falaq", "surah": 113, "from": 1, "to": 5, "ref": "Al-Falaq 1–5", "needBismillah": true},
-    {"name": "An-Nas", "surah": 114, "from": 1, "to": 6, "ref": "An-Nas 1–6", "needBismillah": true},
+
+  // Daftar ayat dengan info apakah perlu bismillah atau tidak
+  static const List<Map<String, dynamic>> _ayatDzikirWajib = [
+    {"no": 5, "name": "Ayat Kursi", "surah": 2, "from": 255, "to": 255, "ref": "Al-Baqarah 255", "needBismillah": false},
+    ..._tigaQul,
   ];
- 
-  static const String _staticAyatKursiMarker =
-      'اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ';
+
+  static final RegExp _arabicDiacritics =
+      RegExp(r'[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]');
+
+  bool _isAyatKursiEntry(String arabText) {
+    final normalized = arabText
+        .replaceAll(_arabicDiacritics, '')
+        .replaceAll(RegExp(r'[إأآٱ]'), 'ا')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return normalized.startsWith('الله لا اله الا هو الحي القيوم');
+  }
  
   @override
   void initState() {
@@ -93,9 +100,9 @@ class _DzikirScreenState extends State<DzikirScreen> {
         }
       }
     }
-    for (final s in surahs) {
-      await QuranCacheService.instance.fetchSurahTranslations(s, lang);
-    }
+    await Future.wait(
+      surahs.map((s) => QuranCacheService.instance.fetchSurahTranslations(s, lang)),
+    );
     if (mounted) setState(() {});
   }
  
@@ -212,6 +219,31 @@ class _DzikirScreenState extends State<DzikirScreen> {
         'name': 'Pembuka',
       };
 
+  Map<String, dynamic> _buildAyatItem(
+    Map<String, dynamic> ayat, {
+    String count = '×1',
+    String? haditsName,
+  }) {
+    final surah = ayat['surah'] as int;
+    final needBismillah = ayat['needBismillah'] as bool;
+    final hasHadits = haditsName != null && haditsName.isNotEmpty;
+    return {
+      'ar': ayat['name'] ?? '',
+      'latin': '',
+      'tr': ayat['ref'] ?? '',
+      'count': count,
+      'isAyat': true,
+      'surah': surah.toString(),
+      'from': ayat['from'].toString(),
+      'to': ayat['to'].toString(),
+      'showBismillah': (needBismillah && surah != 1),
+      'isPembuka': false,
+      'needBismillah': needBismillah,
+      'isHadits': hasHadits,
+      'name': hasHadits ? haditsName : (ayat['name'] ?? ''),
+    };
+  }
+
   List<Map<String, dynamic>> _getDzikirList(String type) {
     if (type == 'pagi' || type == 'petang') {
       final List<Map<String, dynamic>> result = [];
@@ -220,23 +252,7 @@ class _DzikirScreenState extends State<DzikirScreen> {
  
       // Ayat-ayat wajib
       for (final ayat in _ayatDzikirWajib) {
-        final surah = ayat['surah'] as int;
-        final needBismillah = ayat['needBismillah'] as bool;
- 
-        result.add({
-          'ar': ayat['name'] ?? '',
-          'latin': '',
-          'tr': ayat['ref'] ?? '',
-          'count': '×1',
-          'isAyat': true,
-          'surah': surah.toString(),
-          'from': ayat['from'].toString(),
-          'to': ayat['to'].toString(),
-          'showBismillah': (needBismillah && surah != 1),
-          'isPembuka': false,
-          'needBismillah': needBismillah,
-          'name': ayat['name'] ?? '',
-        });
+        result.add(_buildAyatItem(ayat));
       }
  
       // Doa-doa dari kDzikir (sudah ada name di dalamnya)
@@ -266,34 +282,9 @@ class _DzikirScreenState extends State<DzikirScreen> {
  
       for (final item in baftaList) {
         final arabText = item['ar'] ?? '';
-        final isOldStaticAyatKursi = arabText.startsWith(_staticAyatKursiMarker);
- 
-        if (isOldStaticAyatKursi) {
-          for (final ayat in _ayatKursiTigaQul) {
-            final surah = ayat['surah'] as int;
-            final needBismillah = ayat['needBismillah'] as bool;
- 
-            result.add({
-              'ar': ayat['name'] ?? '',
-              'latin': '',
-              'tr': ayat['ref'] ?? '',
-              'count': '×1',
-              'isAyat': true,
-              'surah': surah.toString(),
-              'from': ayat['from'].toString(),
-              'to': ayat['to'].toString(),
-              'showBismillah': (needBismillah && surah != 1),
-              'isPembuka': false,
-              'needBismillah': needBismillah,
-              'name': ayat['name'] ?? '',
-            });
-          }
-          continue;
-        }
- 
         final hasName = item.containsKey('name') && item['name']!.isNotEmpty;
         result.add({
-          'ar': item['ar'] ?? '',
+          'ar': arabText,
           'latin': item['latin'] ?? '',
           'tr': item['tr'] ?? '',
           'count': item['count'] ?? '×1',
@@ -304,6 +295,19 @@ class _DzikirScreenState extends State<DzikirScreen> {
           'isHadits': hasName,
           'name': hasName ? item['name']! : '',
         });
+
+        // Setelah Ayat Kursi, sisipkan otomatis 3 Qul (Al-Ikhlas, Al-Falaq, An-Nas)
+        if (_isAyatKursiEntry(arabText)) {
+          for (final ayat in _tigaQul) {
+            result.add(
+              _buildAyatItem(
+                ayat,
+                count: '×1 (×3 Subuh & Maghrib)',
+                haditsName: 'HR. Abu Dawud 1523 & 5082; Tirmidzi 2903',
+              ),
+            );
+          }
+        }
       }
  
       return result;

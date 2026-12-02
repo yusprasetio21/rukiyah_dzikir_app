@@ -107,7 +107,20 @@ void _showGlassSnackBar({
   );
 }
 
-double _arFontSize(String s) => const {'S': 24.0, 'M': 28.0, 'L': 32.0, 'XL': 38.0, 'XXL': 44.0, 'XXXL': 52.0}[s] ?? 28.0;
+double _arFontSize(String s) => const {'S': 22.0, 'M': 26.0, 'L': 30.0, 'XL': 35.0, 'XXL': 41.0, 'XXXL': 47.0}[s] ?? 26.0;
+
+double _responsiveMushafFontSize(String s, double screenWidth) {
+  final base = _arFontSize(s);
+  final scale = (screenWidth / 390.0).clamp(0.84, 1.22);
+  return (base * scale).clamp(18.0, 54.0);
+}
+
+TextAlign _mushafTextAlign(double effectiveFontSize, double availableWidth) {
+  if (effectiveFontSize > 34.0 || availableWidth < 320.0) {
+    return TextAlign.right;
+  }
+  return TextAlign.justify;
+}
 
 String _arabicIndic(int n) {
   const digits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
@@ -2340,8 +2353,8 @@ class _MushafReaderState extends State<MushafReader> {
 
   final GlobalKey _listContainerKey = GlobalKey();
   final Map<int, GlobalKey> _headerKeys = {};
-  final Map<String, GlobalKey> _ayahKeys = {};
-  final Map<String, GlobalKey> _ayahStartKeys = {};
+  final Map<int, GlobalKey> _blockParagraphKeys = {};
+  final Map<String, ({int surah, int ayah, int offset})> _ayahCharOffsets = {};
   int? _activeSurah;
 
   static const Color _bookmarkHighlight = Color(0xFFFFF176);
@@ -2394,13 +2407,7 @@ class _MushafReaderState extends State<MushafReader> {
   }
 
   void _initAyahKeys() {
-    _ayahKeys.clear();
-    _ayahStartKeys.clear();
-    for (final a in _ayahsAll) {
-      final keyStr = '${a['surah']}:${a['ayah']}';
-      _ayahKeys[keyStr] = GlobalKey();
-      _ayahStartKeys[keyStr] = GlobalKey();
-    }
+    _ayahCharOffsets.clear();
   }
 
   @override
@@ -2443,25 +2450,36 @@ class _MushafReaderState extends State<MushafReader> {
     return (targetY / viewportH).clamp(0.40, 0.50);
   }
 
+  double? _ayahOffsetInScrollable(int surah, int ayah, double align) {
+    if (!_scrollController.hasClients) return null;
+    final containerBox =
+        _listContainerKey.currentContext?.findRenderObject() as RenderBox?;
+    if (containerBox == null || !containerBox.attached) return null;
+
+    final keyStr = '$surah:$ayah';
+    final info = _ayahCharOffsets[keyStr];
+    final ro = _blockParagraphKeys[surah]?.currentContext?.findRenderObject();
+    if (ro is RenderParagraph && ro.attached && info != null) {
+      final caret = ro.getOffsetForCaret(
+        TextPosition(offset: info.offset),
+        Rect.zero,
+      );
+      final dyInContainer =
+          ro.localToGlobal(Offset(0, caret.dy), ancestor: containerBox).dy;
+      final targetY = containerBox.size.height * align;
+      return (_scrollController.offset + dyInContainer - targetY)
+          .clamp(0.0, _scrollController.position.maxScrollExtent);
+    }
+    return null;
+  }
+
   void _scrollToInitialAyah() {
     if (widget.initialAyah == null || _ayahsAll.isEmpty) return;
     final targetSurah = widget.initialSurah ?? (_ayahsAll.first['surah'] as int);
-    final keyStr = '$targetSurah:${widget.initialAyah}';
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final align = _targetReadAlignment(context);
-      final key = _ayahStartKeys[keyStr] ?? _ayahKeys[keyStr] ?? _headerKeys[targetSurah];
-      if (key != null && key.currentContext != null) {
-        Scrollable.ensureVisible(
-          key.currentContext!,
-          duration: const Duration(milliseconds: 600),
-          curve: Curves.easeInOut,
-          alignment: align,
-        );
-      } else {
-        scrollToAyah(targetSurah, widget.initialAyah);
-      }
+      scrollToAyah(targetSurah, widget.initialAyah);
     });
   }
 
@@ -2469,13 +2487,22 @@ class _MushafReaderState extends State<MushafReader> {
     if (_ayahsAll.isEmpty || !mounted) return;
     final targetSurah = surah ?? (_ayahsAll.first['surah'] as int);
     final targetAyah = ayah ?? 1;
-    final keyStr = '$targetSurah:$targetAyah';
     final align = _targetReadAlignment(context);
 
-    final key = _ayahStartKeys[keyStr] ?? _ayahKeys[keyStr] ?? _headerKeys[targetSurah];
-    if (key?.currentContext != null) {
+    final exactOffset = _ayahOffsetInScrollable(targetSurah, targetAyah, align);
+    if (exactOffset != null) {
+      _scrollController.animateTo(
+        exactOffset,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOut,
+      );
+      return;
+    }
+
+    final headerKey = _headerKeys[targetSurah];
+    if (headerKey?.currentContext != null && targetAyah <= 1) {
       Scrollable.ensureVisible(
-        key!.currentContext!,
+        headerKey!.currentContext!,
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeInOut,
         alignment: align,
@@ -2484,13 +2511,11 @@ class _MushafReaderState extends State<MushafReader> {
       final blocks = _groupBlocks();
       final blockIdx = blocks.indexWhere((b) => b.surah == targetSurah);
       if (blockIdx != -1) {
-        // Estimasi offset berdasarkan jumlah ayat sebelum blok target agar
-        // akurat meski blok berisi banyak atau sedikit ayat.
         int ayahsBefore = 0;
         for (int i = 0; i < blockIdx; i++) {
           ayahsBefore += blocks[i].ayahs.length;
         }
-        final approxByAyahs = ayahsBefore * 95.0 + blockIdx * 180.0;
+        final approxByAyahs = ayahsBefore * 85.0 + blockIdx * 180.0;
         final maxScroll = _scrollController.position.maxScrollExtent;
         final approxOffset = approxByAyahs.clamp(0.0, maxScroll);
         _scrollController.jumpTo(approxOffset);
@@ -2498,10 +2523,21 @@ class _MushafReaderState extends State<MushafReader> {
         void tryEnsure([int attempts = 4]) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
-            final postKey = _ayahStartKeys[keyStr] ?? _ayahKeys[keyStr] ?? _headerKeys[targetSurah];
-            if (postKey?.currentContext != null) {
+            final postOffset = _ayahOffsetInScrollable(
+              targetSurah,
+              targetAyah,
+              _targetReadAlignment(context),
+            );
+            if (postOffset != null) {
+              _scrollController.animateTo(
+                postOffset,
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeInOut,
+              );
+            } else if (_headerKeys[targetSurah]?.currentContext != null &&
+                targetAyah <= 1) {
               Scrollable.ensureVisible(
-                postKey!.currentContext!,
+                _headerKeys[targetSurah]!.currentContext!,
                 duration: const Duration(milliseconds: 280),
                 curve: Curves.easeInOut,
                 alignment: _targetReadAlignment(context),
@@ -2542,26 +2578,27 @@ class _MushafReaderState extends State<MushafReader> {
     int? firstVisibleSurah;
     int? firstVisibleAyah;
 
-    _ayahKeys.forEach((keyStr, key) {
-      final box = key.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached) return;
-      final dy = box.localToGlobal(Offset.zero, ancestor: containerBox).dy;
-      final parts = keyStr.split(':');
-      if (parts.length != 2) return;
-      final s = int.tryParse(parts[0]);
-      final a = int.tryParse(parts[1]);
-      if (s == null || a == null) return;
+    _ayahCharOffsets.forEach((keyStr, info) {
+      final ro =
+          _blockParagraphKeys[info.surah]?.currentContext?.findRenderObject();
+      if (ro is! RenderParagraph || !ro.attached) return;
+      final caret = ro.getOffsetForCaret(
+        TextPosition(offset: info.offset),
+        Rect.zero,
+      );
+      final dy =
+          ro.localToGlobal(Offset(0, caret.dy), ancestor: containerBox).dy;
 
       if (dy <= focalY) {
         if (dy > bestDy) {
           bestDy = dy;
-          bestSurah = s;
-          bestAyah = a;
+          bestSurah = info.surah;
+          bestAyah = info.ayah;
         }
       } else if (dy < minPositiveDy) {
         minPositiveDy = dy;
-        firstVisibleSurah = s;
-        firstVisibleAyah = a;
+        firstVisibleSurah = info.surah;
+        firstVisibleAyah = info.ayah;
       }
     });
 
@@ -2658,7 +2695,8 @@ class _MushafReaderState extends State<MushafReader> {
     return updated;
   }
 
-  Widget _buildBismillahLine(String text) {
+  Widget _buildBismillahLine(String text, {double? fontSize}) {
+    final effSize = fontSize ?? _arFontSize(widget.fontSize);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Directionality(
@@ -2668,7 +2706,7 @@ class _MushafReaderState extends State<MushafReader> {
           textAlign: TextAlign.center,
           style: TextStyle(
             fontFamily: 'ScheherazadeNew',
-            fontSize: _arFontSize(widget.fontSize) * 0.9,
+            fontSize: effSize * 0.9,
             fontWeight: FontWeight.w700,
             color: tc.arabicColor,
             height: 1.8,
@@ -2978,7 +3016,11 @@ class _MushafReaderState extends State<MushafReader> {
     _recognizers.clear();
   }
 
-  List<InlineSpan> _spansForAyahs(List<Map<String, dynamic>> ayahs, BuildContext context) {
+  List<InlineSpan> _spansForAyahs(
+    List<Map<String, dynamic>> ayahs,
+    BuildContext context, {
+    required double effectiveFontSize,
+  }) {
     final baseColor = Theme.of(context).textTheme.bodyLarge?.color ?? tc.tx1;
     final spans = <InlineSpan>[];
 
@@ -2989,11 +3031,20 @@ class _MushafReaderState extends State<MushafReader> {
     final surahBookmarks = isJuzMode ? const <String>[] : PreferencesService.instance.bookmarksSurah;
     final juzBookmarks = isJuzMode ? PreferencesService.instance.bookmarksJuz : const <String>[];
 
-    for (final a in ayahs) {
+    int charCursor = 0;
+
+    for (int idx = 0; idx < ayahs.length; idx++) {
+      final a = ayahs[idx];
       final key = '${a['surah']}:${a['ayah']}';
       final surahNumForCheck = a['surah'] as int? ?? 0;
       final ayahNumForCheck = a['ayah'] as int? ?? 0;
       final ayahJuz = isJuzMode ? ((a['juz'] as int?) ?? widget.sourceJuz!) : null;
+
+      _ayahCharOffsets[key] = (
+        surah: surahNumForCheck,
+        ayah: ayahNumForCheck,
+        offset: charCursor,
+      );
 
       final isBook = isJuzMode
           ? juzBookmarks.contains('$ayahJuz:$surahNumForCheck:$ayahNumForCheck')
@@ -3010,20 +3061,6 @@ class _MushafReaderState extends State<MushafReader> {
 
       final recognizer = TapGestureRecognizer()..onTap = () => _showAyahActions(key);
       _recognizers.add(recognizer);
-
-      final scrollKey = _ayahKeys.putIfAbsent(key, () => GlobalKey());
-      final startScrollKey = _ayahStartKeys.putIfAbsent(key, () => GlobalKey());
-
-      // Anchor tak terlihat di awal ayat agar scroll selalu memposisikan
-      // baris pertama ayat (bukan medali akhir ayat).
-      spans.add(WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: SizedBox(
-          key: startScrollKey,
-          width: 0,
-          height: _arFontSize(widget.fontSize),
-        ),
-      ));
 
       final cleanText = _cleanText(a['text'] ?? '');
       final isDark = widget.themeStr == 'dark';
@@ -3053,57 +3090,60 @@ class _MushafReaderState extends State<MushafReader> {
 
       final baseTextStyle = TextStyle(
         fontFamily: 'ScheherazadeNew',
-        fontSize: _arFontSize(widget.fontSize),
-        height: 2.35,
+        fontSize: effectiveFontSize,
+        height: 2.3,
         color: textColor,
         backgroundColor: bgHighlight,
       );
 
-      // Kalau mode tajwid aktif DAN teks ber-tag untuk ayat ini sudah
-      // ter-cache, render dengan warna tajwid. Selain itu (default),
-      // tetap render teks polos seperti biasa.
-      final surahNum = a['surah'] as int? ?? 0;
-      final ayahNum = a['ayah'] as int? ?? 0;
       final tajweedText = widget.tajweedMode
-          ? TajweedFetcher.instance.getAyahTagged(surahNum, ayahNum)
+          ? TajweedFetcher.instance.getAyahTagged(surahNumForCheck, ayahNumForCheck)
           : null;
 
       if (tajweedText != null) {
-        spans.addAll(_tajweedSpans(tajweedText, baseTextStyle, recognizer));
+        final tSpans = _tajweedSpans(tajweedText, baseTextStyle, recognizer);
+        for (final ts in tSpans) {
+          spans.add(ts);
+          if (ts is TextSpan && ts.text != null) {
+            charCursor += ts.text!.length;
+          }
+        }
       } else {
         spans.add(TextSpan(
           text: cleanText,
           recognizer: recognizer,
           style: baseTextStyle,
         ));
+        charCursor += cleanText.length;
       }
 
-      // Tanda akhir ayat: Medali nomor ayat tepat di tengah secara simetris.
-      // Dikelilingi spasi ber-style sama (baseTextStyle) dan margin seimbang
-      // agar menyerap peregangan justify secara seimbang dan tidak mengorbankan spasi kata di ayat.
-      spans.add(TextSpan(text: ' ', style: baseTextStyle));
-      spans.add(WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: GestureDetector(
-          key: scrollKey,
-          onTap: () => _showAyahActions(key),
-          child: AyahMedallionWidget(
-            ayahNumber: a['ayah'] as int? ?? 0,
-            fontSize: _arFontSize(widget.fontSize),
-            medallionColor: medallionColor,
-            highlightColor: bgHighlight,
-            themeStr: widget.themeStr,
-            margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          ),
+      // Penanda akhir ayat elegan bawaan tipografi Mushaf (U+06DD + angka Arab-Indic)
+      // dalam satu TextSpan RTL murni (tanpa WidgetSpan) sehingga arah Bidi tetap tepat
+      // dan jarak spasi justify merata alami.
+      final markerText = '\u00A0\u06DD${_arabicIndic(ayahNumForCheck)}';
+      spans.add(TextSpan(
+        text: markerText,
+        recognizer: recognizer,
+        style: baseTextStyle.copyWith(
+          color: medallionColor,
+          fontWeight: FontWeight.w500,
         ),
       ));
-      spans.add(TextSpan(text: ' ', style: baseTextStyle));
+      charCursor += markerText.length;
+
+      if (idx < ayahs.length - 1) {
+        spans.add(TextSpan(
+          text: ' ',
+          style: baseTextStyle.copyWith(backgroundColor: null),
+        ));
+        charCursor += 1;
+      }
     }
 
     return spans;
   }
 
-  Widget _buildSurahHeader(int surah, {bool isFirst = false}) {
+  Widget _buildSurahHeader(int surah, {bool isFirst = false, required double effectiveFontSize}) {
     final meta = _surahMeta[surah];
     final arabic = meta?['arabic'] as String? ?? '';
     final latinName = meta?['englishName'] as String? ?? 'Surah $surah';
@@ -3121,7 +3161,7 @@ class _MushafReaderState extends State<MushafReader> {
           _OrnateDivider(
             arabicName: arabic,
             latinCaption: caption,
-            fontSize: _arFontSize(widget.fontSize),
+            fontSize: effectiveFontSize,
             textColor: tc.arabicColor,
           ),
         ],
@@ -3151,10 +3191,18 @@ class _MushafReaderState extends State<MushafReader> {
   @override
   Widget build(BuildContext context) {
     _clearRecognizers();
+    _ayahCharOffsets.clear();
     final blocks = _groupBlocks();
     final activeMeta = _activeSurah != null ? _surahMeta[_activeSurah] : null;
     final activeTitle = (activeMeta?['englishName'] as String?) ??
         (_activeSurah != null ? 'Surah $_activeSurah' : 'Mushaf');
+
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final hPad = (screenWidth * 0.035).clamp(10.0, 20.0);
+    final effectiveFontSize =
+        _responsiveMushafFontSize(widget.fontSize, screenWidth);
+    final paragraphAlign =
+        _mushafTextAlign(effectiveFontSize, screenWidth - (hPad * 2) - 8);
 
     final content = blocks.isEmpty
         ? const Center(child: CircularProgressIndicator())
@@ -3164,7 +3212,12 @@ class _MushafReaderState extends State<MushafReader> {
             child: ListView.builder(
               controller: _scrollController,
               cacheExtent: 1000,
-              padding: EdgeInsets.fromLTRB(4, MediaQuery.of(context).padding.top + 48, 4, 24),
+              padding: EdgeInsets.fromLTRB(
+                4,
+                widget.embedded ? MediaQuery.of(context).padding.top + 52 : 12,
+                4,
+                24,
+              ),
               physics: const BouncingScrollPhysics(),
               itemCount: blocks.length + 1,
               itemBuilder: (context, i) {
@@ -3176,11 +3229,6 @@ class _MushafReaderState extends State<MushafReader> {
                     );
                   }
                   if (_reachedEnd) {
-                    // Untuk mode continuous (Juz) yang benar-benar sampai
-                    // surah 114, tampilkan label "Khatam" seperti semula.
-                    // Untuk mode non-continuous (Surah/Bookmark), cukup
-                    // tampilkan penanda akhir tanpa klaim khatam 30 Juz,
-                    // karena yang selesai cuma satu surah ini.
                     if (widget.continuousScroll) {
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 28),
@@ -3211,27 +3259,47 @@ class _MushafReaderState extends State<MushafReader> {
                 final bismillah = _bismillahFor(block);
                 final paragraphAyahs = _prepareBlockAyahs(block);
                 final headerKey = _headerKeys.putIfAbsent(block.surah, () => GlobalKey());
+                final blockParaKey =
+                    _blockParagraphKeys.putIfAbsent(block.surah, () => GlobalKey());
 
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     KeyedSubtree(
                       key: headerKey,
-                      child: _buildSurahHeader(block.surah, isFirst: i == 0),
+                      child: _buildSurahHeader(
+                        block.surah,
+                        isFirst: i == 0,
+                        effectiveFontSize: effectiveFontSize,
+                      ),
                     ),
-                    if (bismillah != null) _buildBismillahLine(bismillah),
+                    if (bismillah != null)
+                      _buildBismillahLine(
+                        bismillah,
+                        fontSize: effectiveFontSize,
+                      ),
                     MushafNotebookLines(
                       enabled: widget.showNotebookLines,
                       color: notebookLineColorForTheme(widget.themeStr),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: hPad,
+                          vertical: 8,
+                        ),
                         child: Directionality(
                           textDirection: TextDirection.rtl,
                           child: RichText(
+                            key: blockParaKey,
                             textDirection: TextDirection.rtl,
-                            textAlign: TextAlign.justify,
+                            textAlign: paragraphAlign,
                             softWrap: true,
-                            text: TextSpan(children: _spansForAyahs(paragraphAyahs, context)),
+                            text: TextSpan(
+                              children: _spansForAyahs(
+                                paragraphAyahs,
+                                context,
+                                effectiveFontSize: effectiveFontSize,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -3320,7 +3388,6 @@ class _OrnateDivider extends StatelessWidget {
                 fontWeight: FontWeight.w700,
                 color: textColor,
                 height: 1.4,
-                letterSpacing: 1,
               ),
             ),
           ),
@@ -3798,14 +3865,14 @@ class _MushafTerjemahReaderState extends State<MushafTerjemahReader> {
     int? firstVisibleAyah;
 
     _ayahKeys.forEach((keyStr, key) {
-      final box = key.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached) return;
-      final dy = box.localToGlobal(Offset.zero, ancestor: containerBox).dy;
+      final ro = key.currentContext?.findRenderObject();
+      if (ro is! RenderBox || !ro.attached) return;
       final parts = keyStr.split(':');
       if (parts.length != 2) return;
       final s = int.tryParse(parts[0]);
       final a = int.tryParse(parts[1]);
       if (s == null || a == null) return;
+      final dy = ro.localToGlobal(Offset.zero, ancestor: containerBox).dy;
 
       if (dy <= focalY) {
         if (dy > bestDy) {

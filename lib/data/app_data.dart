@@ -407,61 +407,70 @@ const Map<String, List<Map<String, String>>> kDzikir = {
       'ar': 'أَسْتَغْفِرُ اللَّهَ',
       'latin': 'Astaghfirullāh.',
       'tr': 'Aku memohon ampun kepada Allah.',
-      'name': 'HR. Muslim 1362',
-      'count': '×3'
+      'name': 'HR. Muslim 591',
+      'count': '×3',
     },
     {
-      'ar': 'اللَّهُمَّ أَنْتَ السَّلَامُ وَمِنْكَ السَّلَامُ، تَبَارَكْتَ يَا ذَا الْجَلَالِ وَالْإِكْرَامِ',
-      'latin': 'Allāhumma anta as-salām wa minka as-salām, tabārakta yā dhā al-jalāli wa al-ikrām.',
-      'tr': 'Ya Allah, Engkau adalah Maha Sejahtera, dan dari-Mu kesejahteraan. Maha Berkah Engkau, wahai Pemilik Keagungan dan Kemuliaan.',
-      'count': '×1'
+      'ar': 'اللَّهُمَّ أَنْتَ السَّلَامُ، وَمِنْكَ السَّلَامُ، تَبَارَكْتَ يَا ذَا الْجَلَالِ وَالْإِكْرَامِ',
+      'latin': 'Allāhumma antas-salām wa minkas-salām, tabārakta yā dzal-jalāli wal-ikrām.',
+      'tr': 'Ya Allah, Engkaulah As-Salam (Zat yang memberi keselamatan) dan dari-Mu keselamatan. Mahasuci Engkau, wahai Zat yang memiliki keagungan dan kemuliaan.',
+      'name': 'HR. Muslim 591 & 592',
+      'count': '×1',
     },
     {
-      'ar': 'اللَّهُمَّ لأَمَانِعَ لِمَا أَعْطَيْتَ وَلَا مُعْطِيَ لِمَا مَنَعْتَ وَلَا رَادَّ لِمَا قَضَيْتَ وَلَا يَنْفَعُ ذَى ی الحدِّ مِنْكَ الحد',
-      'latin': 'Allahumma laa maani a lima a taita walaa mu tiya lima mana ta wala radda lima qadhaita wa laa yanfa u dzaljadda minkaljadd.',
-      'tr': 'Ya Allah tidak ada yang mencegah apa yang Engkau berikan dan tidak ada yang bisa memberi apa yang Engkau cegah, dan tidak ada yang bisa menolak ketetapan Mu. Tidak berguna kekayaan dan kemulian itu bagi pemiliknya. Hanya dari-Mu kekayaan dan kemulian.',
-      'count': '×1'
+      'ar': 'لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ، اللَّهُمَّ لَا مَانِعَ لِمَا أَعْطَيْتَ، وَلَا مُعْطِيَ لِمَا مَنَعْتَ، وَلَا رَادَّ لِمَا قَضَيْتَ، وَلَا يَنْفَعُ ذَا الْجَدِّ مِنْكَ الْجَدُّ',
+      'latin': 'Lā ilāha illallāhu wahdahu lā syarīka lah, lahul-mulku wa lahul-hamdu wa huwa \'alā kulli syai\'in qadīr. Allāhumma lā māni\'a limā a\'thaita, wa lā mu\'thiya limā mana\'ta, wa lā rādda limā qadhaita, wa lā yanfa\'u dzal-jaddi minkal-jadd.',
+      'tr': 'Tidak ada tuhan selain Allah semata, tidak ada sekutu bagi-Nya. Milik-Nya segala kerajaan dan segala pujian, dan Dia Mahakuasa atas segala sesuatu. Ya Allah, tidak ada yang mencegah apa yang Engkau beri, tidak ada yang memberi apa yang Engkau cegah, tidak ada yang menolak ketetapan-Mu, dan tidak bermanfaat kekayaan/kedudukan bagi pemiliknya di sisi-Mu.',
+      'name': 'HR. Bukhari 844 & 6615; Muslim 593',
+      'count': '×1',
     },
     {
-      'ar': 'اللَّهُمَّ أَعِنِّي عَل ى ذِكْرِكَ وَشُكْرِكَ وَحُسْنِ عِبَادَتِكَ',
-      'latin': 'Allahumma ainni ala dzikrika wa syukrika wa husnii ibaadatika.',
-      'tr': 'Ya Allah...Bantulah aku untuk senantiasa berdzikir dan bersyukur kepada- Mu, serta selalu beribadah dengan baik kepadamu.',
-      'count': '×1'
+      'ar': 'اللَّهُمَّ أَعِنِّي عَلَى ذِكْرِكَ، وَشُكْرِكَ، وَحُسْنِ عِبَادَتِكَ',
+      'latin': 'Allāhumma a\'innī \'alā dzikrika wa syukrika wa husni \'ibādatik.',
+      'tr': 'Ya Allah, tolonglah aku untuk berdzikir kepada-Mu, bersyukur kepada-Mu, dan beribadah dengan baik kepada-Mu.',
+      'name': 'HR. Abu Dawud 1522 (Sahih)',
+      'count': '×1',
+    },
+    {
+      'ar': 'لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ، يُحْيِي وَيُمِيتُ، وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ',
+      'latin': 'Lā ilāha illallāhu wahdahu lā syarīka lah, lahul-mulku wa lahul-hamdu, yuhyī wa yumītu, wa huwa \'alā kulli syai\'in qadīr.',
+      'tr': 'Tidak ada tuhan selain Allah semata, tidak ada sekutu bagi-Nya. Milik-Nya segala kerajaan dan segala pujian, Dia menghidupkan dan mematikan, dan Dia Mahakuasa atas segala sesuatu (dibaca setelah Subuh dan Maghrib sebelum mengubah posisi duduk/berbicara).',
+      'name': 'HR. At-Tirmidzi 3474 & Ahmad',
+      'count': '×10 (Subuh & Maghrib)',
+    },
+    {
+      'ar': 'اللَّهُ لَا إِلَهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ ۚ لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ ۚ لَهُ مَا فِي السَّمَاوَاتِ وَمَا فِي الْأَرْضِ ۗ مَنْ ذَا الَّذِي يَشْفَعُ عِنْدَهُ إِلَّا بِإِذْنِهِ ۚ يَعْلَمُ مَا بَيْنَ أَيْدِيهِمْ وَمَا خَلْفَهُمْ ۖ وَلَا يُحِيطُونَ بِشَيْءٍ مِنْ عِلْمِهِ إِلَّا بِمَا شَاءَ ۚ وَسِعَ كُرْسِيُّهُ السَّمَاوَاتِ وَالْأَرْضَ ۖ وَلَا يَئُودُهُ حِفْظُهُمَا ۚ وَهُوَ الْعَلِيُّ الْعَظِيمُ',
+      'latin': 'Allāhu lā ilāha illā huwal-hayyul-qayyūm, lā ta\'khudzuhū sinatuw wa lā naum, lahū mā fis-samāwāti wa mā fil-ardh, man dzalladzī yasyfa\'u \'indahū illā bi\'idznih, ya\'lamu mā baina aidīhim wa mā khalfahum, wa lā yuhīthūna bisyai\'im min \'ilmihī illā bimā syā\', wasi\'a kursiyyuhus-samāwāti wal-ardh, wa lā ya\'ūduhū hifzhuhumā, wa huwal-\'aliyyul-\'azhīm.',
+      'tr': 'Allah, tidak ada tuhan selain Dia, Yang Mahahidup lagi terus-menerus mengurus makhluk-Nya. Tidak mengantuk dan tidak tidur. Milik-Nya apa yang ada di langit dan di bumi. Siapa yang dapat memberi syafaat di sisi-Nya tanpa izin-Nya? Dia mengetahui apa yang di hadapan dan di belakang mereka, dan mereka tidak mengetahui sesuatu apa pun dari ilmu-Nya melainkan apa yang Dia kehendaki. Kursi-Nya meliputi langit dan bumi, dan Dia tidak merasa berat memelihara keduanya, dan Dia Mahatinggi lagi Mahabesar.',
+      'name': 'HR. An-Nasa\'i (Al-Kubra 9848)',
+      'count': '×1',
     },
     {
       'ar': 'سُبْحَانَ اللَّهِ',
       'latin': 'Subḥānallāh.',
       'tr': 'Maha Suci Allah.',
+      'name': 'HR. Muslim 597',
       'count': '×33'
     },
     {
       'ar': 'الْحَمْدُ لِلَّهِ',
       'latin': 'Al-ḥamdu lillāh.',
       'tr': 'Segala puji bagi Allah.',
+      'name': 'HR. Muslim 597',
       'count': '×33'
     },
     {
       'ar': 'اللَّهُ أَكْبَرُ',
       'latin': 'Allāhu akbar.',
       'tr': 'Allah Maha Besar.',
+      'name': 'HR. Muslim 597',
       'count': '×33'
     },
     {
       'ar': 'لَا إِلَٰهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ، وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ',
       'latin': 'Lâ ilâha illallâhu waHdahu lâ shareeka lah, lahul-mulku wa lahul-Hamd, wa huwa alâ kulli shay in Qadeer.',
       'tr': 'Tidak ada sesembahan yang berhak disembah selain Allah semata, tidak ada sekutu bagi-Nya. Milik-Nya seluruh kerajaan dan segala puji. Dan Dia Maha Kuasa atas segala sesuatu.',
-      'count': '×1'
-    },
-    {
-      'ar': 'اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ ۚ لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ ۚ لَهُ مَا فِي السَّمَاوَاتِ وَمَا فِي الْأَرْضِ ۗ مَنْ ذَا الَّذِي يَشْفَعُ عِنْدَهُ إِلَّا بِإِذْنِهِ ۚ يَعْلَمُ مَا بَيْنَ أَيْدِيهِمْ وَمَا خَلْفَهُمْ ۖ وَلَا يُحِيطُونَ بِشَيْءٍ مِنْ عِلْمِهِ إِلَّا بِمَا شَاءَ ۚ وَسِعَ كُرْسِيُّهُ السَّمَاوَاتِ وَالْأَرْضَ ۖ وَلَا يَئُودُهُ حِفْظُهُمَا ۚ وَهُوَ الْعَلِيُّ الْعَظِيمُ',
-      'latin': 'Alloohu laa ilaaha illaa huwal hayyul qoyyuum, laa ta’khudzuhuu sinatuw wa laa naum. Lahuu maa fis samaawaati wa maa fil ardh. Man dzal ladzii yasyfa’u ‘indahuu illaa biidznih. Ya’lamu maa baina aidiihim wa maa kholfahum wa laa yuhiithuuna bi syai’im min ‘ilmihii illaa bimaa syaa’. Wa si’a kursiyyuhus samaawaati wal ardlo wa laa ya’uuduhuu hifdhuhumaa wa huwal ‘aliyyul ‘adhiim',
-      'tr': 'Allah, tidak ada Tuhan melainkan Dia Yang Hidup kekal lagi terus menerus mengurus (makhluk-Nya); tidak mengantuk dan tidak tidur. Kepunyaan-Nya apa yang di langit dan di bumi. Siapa yang dapat memberi syafa’at di sisi Allah tanpa izin-Nya? Allah mengetahui apa-apa yang di hadapan mereka dan di belakang mereka, dan mereka tidak mengetahui apa-apa dari ilmu Allah melainkan apa yang Ia kehendaki. Kursi Allah meliputi langit dan bumi. Dan Allah tidak merasa berat memelihara keduanya, dan Allah Maha Tinggi lagi Maha Besar.',
-      'count': '×1'
-    },
-    {
-      'ar': 'لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ',
-      'latin': 'Lâ Hawla wa lâ Quwwata illâ billâh.',
-      'tr': 'Tidak ada daya dan tidak ada kekuatan kecuali dengan pertolongan Allah.',
+      'name': 'HR. Muslim 597',
       'count': '×1'
     },
   ],

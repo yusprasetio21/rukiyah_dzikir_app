@@ -194,11 +194,23 @@ void main() {
       );
 
       expect(schedule.isFromKemenagApi, isTrue);
+      expect(schedule.effectiveImsak.hour, 3);
+      expect(schedule.effectiveImsak.minute, 55);
       expect(schedule.subuh.hour, 4);
       expect(schedule.subuh.minute, 5);
+      expect(schedule.effectiveDhuha.hour, 5);
+      expect(schedule.effectiveDhuha.minute, 52);
       expect(schedule.maghrib.hour, 17);
       expect(schedule.maghrib.minute, 57);
       expect(schedule.sourceLabel, contains('Kemenag'));
+
+      final ramadhan = await KemenagPrayerService.instance.getRamadhanImsakiyah(
+        location: location,
+        settings: const PrayerSettings(),
+        hijriYear: 1448,
+      );
+      expect(ramadhan.length, 30);
+      expect(ramadhan.first.ramadhanDay, 1);
     });
 
     test('falls back to local calculator when outside Indonesia', () async {
@@ -258,6 +270,9 @@ void main() {
       expect(find.text('Subuh'), findsOneWidget);
       expect(find.text('Isya'), findsOneWidget);
       expect(find.text('Timer'), findsNWidgets(5));
+      expect(find.text('Imsakiyah & Puasa'), findsOneWidget);
+      expect(find.text('Timer Imsak'), findsOneWidget);
+      expect(find.text('Jadwal Ramadhan'), findsOneWidget);
       expect(find.text('Tambah Waktu Salat (Malam, Dhuha, dll)'), findsOneWidget);
       expect(find.textContaining('295.'), findsOneWidget);
 
@@ -272,6 +287,10 @@ void main() {
 
       expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
       expect(find.text('Pilihan Suara / Sound'), findsOneWidget);
+      expect(find.text("Ta'awwudz"), findsOneWidget);
+      expect(find.text('Adzan Makkah'), findsOneWidget);
+      expect(find.text('Adzan Madinah'), findsOneWidget);
+      expect(find.text('Adzan Lebanon (Abd Alrazaq)'), findsOneWidget);
       expect(find.text('Pilih Sound Sendiri'), findsOneWidget);
       expect(find.text('Pengaturan Getar HP (Bisa >1× agar Berbeda)'), findsOneWidget);
       expect(find.text('3x'), findsOneWidget);

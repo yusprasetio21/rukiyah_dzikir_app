@@ -679,16 +679,19 @@ class _MushafSinglePageViewState extends State<MushafSinglePageView> {
     _recognizers.clear();
   }
 
-  double _getArFontSize(String size) {
+  double _getArFontSize(String size, [double? screenWidth]) {
     const map = {
-      'S': 24.0,
-      'M': 28.0,
-      'L': 32.0,
-      'XL': 38.0,
-      'XXL': 44.0,
-      'XXXL': 52.0,
+      'S': 22.0,
+      'M': 26.0,
+      'L': 30.0,
+      'XL': 35.0,
+      'XXL': 41.0,
+      'XXXL': 47.0,
     };
-    return map[size] ?? 28.0;
+    final base = map[size] ?? 26.0;
+    if (screenWidth == null) return base;
+    final scale = (screenWidth / 390.0).clamp(0.84, 1.22);
+    return (base * scale).clamp(18.0, 54.0);
   }
 
   @override
@@ -882,9 +885,14 @@ class _MushafSinglePageViewState extends State<MushafSinglePageView> {
 
     final spans = <InlineSpan>[];
     final baseColor = tc.tx1;
-    final baseFontSize = _getArFontSize(widget.fontSize);
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final baseFontSize = _getArFontSize(widget.fontSize, screenWidth);
+    final paragraphAlign = (baseFontSize > 34.0 || screenWidth < 320.0)
+        ? TextAlign.right
+        : TextAlign.justify;
 
-    for (final a in ayahs) {
+    for (int idx = 0; idx < ayahs.length; idx++) {
+      final a = ayahs[idx];
       final sNum = a['surah'] as int;
       final aNum = a['ayah'] as int;
       final key = '$sNum:$aNum';
@@ -945,23 +953,21 @@ class _MushafSinglePageViewState extends State<MushafSinglePageView> {
         ));
       }
 
-      // TANDA AKHIR AYAT: WidgetSpan dengan nomor Arab di tengah secara simetris
-      spans.add(TextSpan(text: ' ', style: baseTextStyle));
-      spans.add(WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: GestureDetector(
-          onTap: () => widget.onAyahTap(key),
-          child: AyahMedallionWidget(
-            ayahNumber: aNum,
-            fontSize: baseFontSize,
-            medallionColor: medallionColor,
-            highlightColor: bgHighlight,
-            themeStr: widget.themeStr,
-            margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          ),
+      // Penanda akhir ayat elegan (U+06DD + angka Arab-Indic) dalam TextSpan murni
+      spans.add(TextSpan(
+        text: '\u00A0\u06DD${_arabicIndic(aNum)}',
+        recognizer: recognizer,
+        style: baseTextStyle.copyWith(
+          color: medallionColor,
+          fontWeight: FontWeight.w500,
         ),
       ));
-      spans.add(TextSpan(text: ' ', style: baseTextStyle));
+      if (idx < ayahs.length - 1) {
+        spans.add(TextSpan(
+          text: ' ',
+          style: baseTextStyle.copyWith(backgroundColor: null),
+        ));
+      }
     }
 
     widgets.add(
@@ -969,13 +975,14 @@ class _MushafSinglePageViewState extends State<MushafSinglePageView> {
         enabled: widget.showNotebookLines,
         color: notebookLineColorForTheme(widget.themeStr),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
           child: Directionality(
             textDirection: TextDirection.rtl,
-            child: Text.rich(
-              TextSpan(children: spans),
-              textAlign: TextAlign.justify,
+            child: RichText(
+              text: TextSpan(children: spans),
+              textAlign: paragraphAlign,
               textDirection: TextDirection.rtl,
+              softWrap: true,
             ),
           ),
         ),
@@ -1038,6 +1045,7 @@ class _MushafSinglePageViewState extends State<MushafSinglePageView> {
   }
 
   Widget _buildBismillahBanner(ThemeColors tc) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       alignment: Alignment.center,
@@ -1047,7 +1055,7 @@ class _MushafSinglePageViewState extends State<MushafSinglePageView> {
         textDirection: TextDirection.rtl,
         style: TextStyle(
           fontFamily: 'ScheherazadeNew',
-          fontSize: _getArFontSize(widget.fontSize) * 0.9,
+          fontSize: _getArFontSize(widget.fontSize, screenWidth) * 0.9,
           fontWeight: FontWeight.bold,
           color: tc.arabicColor,
           height: 1.8,

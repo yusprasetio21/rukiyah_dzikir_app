@@ -45,10 +45,8 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
-
-	<!-- AdMob (ID test dari Google; ganti dengan App ID iOS milikmu saat rilis) -->
-	<key>GADApplicationIdentifier</key>
-	<string>ca-app-pub-3940256099942544~1458002511</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 
 	<!-- Izin untuk geolocator / flutter_compass dan image_picker -->
 	<key>NSLocationWhenInUseUsageDescription</key>

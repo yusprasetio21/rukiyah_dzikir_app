@@ -1,6 +1,7 @@
 // lib/features/qibla/compass_service.dart
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter_compass/flutter_compass.dart';
 import 'qibla_calculator.dart';
 
@@ -34,6 +35,9 @@ class CompassService {
   double _declination = 0.0;
   double? _smoothedRawHeading;
   bool _hasReceivedEvent = false;
+  bool _isDisposed = false;
+  int _consecutiveErrors = 0;
+  static const int _maxConsecutiveErrors = 5;
 
   Stream<CompassReading> get stream => _controller.stream;
   bool get hasReceivedEvent => _hasReceivedEvent;
@@ -43,12 +47,20 @@ class CompassService {
   }
 
   void start() {
-    if (_sub != null) return;
+    if (_sub != null || _isDisposed) return;
+    
     final events = FlutterCompass.events;
-    if (events == null) return;
+    if (events == null) {
+      if (kDebugMode) {
+        debugPrint('⚠️ FlutterCompass.events is null (device may not have magnetometer)');
+      }
+      return;
+    }
 
     _sub = events.listen(
       (event) {
+        _consecutiveErrors = 0; // Reset error counter on success
+        
         final heading = event.heading;
         if (heading == null || heading.isNaN) return;
 
@@ -72,7 +84,7 @@ class CompassService {
         final level = _mapAccuracy(event.accuracy);
         final needsCalib = level == CompassAccuracyLevel.low;
 
-        if (!_controller.isClosed) {
+        if (!_controller.isClosed && !_isDisposed) {
           _controller.add(
             CompassReading(
               trueHeading: correctedTrue,
@@ -83,7 +95,31 @@ class CompassService {
           );
         }
       },
-      onError: (_) {},
+      onError: (error) {
+        _consecutiveErrors++;
+        if (kDebugMode) {
+          debugPrint('⚠️ Compass error #$_consecutiveErrors: $error');
+        }
+        
+        // Jika terlalu banyak error berturut-turut, hentikan stream
+        if (_consecutiveErrors >= _maxConsecutiveErrors) {
+          if (kDebugMode) {
+            debugPrint('❌ Too many compass errors, stopping stream');
+          }
+          stop();
+          if (!_controller.isClosed && !_isDisposed) {
+            _controller.addError('Compass unavailable after $_maxConsecutiveErrors errors');
+          }
+        }
+      },
+      onDone: () {
+        if (kDebugMode) {
+          debugPrint('ℹ️ Compass stream closed');
+        }
+        if (!_isDisposed) {
+          _sub = null;
+        }
+      },
     );
   }
 
@@ -108,7 +144,10 @@ class CompassService {
   }
 
   void dispose() {
+    _isDisposed = true;
     stop();
-    _controller.close();
+    if (!_controller.isClosed) {
+      _controller.close();
+    }
   }
 }

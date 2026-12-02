@@ -1,6 +1,7 @@
 // lib/features/prayer_times/prayer_reminder_service.dart
 import 'dart:convert';
 import 'package:flutter/services.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'prayer_calculator.dart';
 
@@ -27,6 +28,9 @@ enum ReminderSoundType {
   defaultNotif,
   systemAlarm,
   taawwudz,
+  adzanMakkah,
+  adzanMadinah,
+  adzanLebanon,
   customFile,
 }
 
@@ -39,8 +43,29 @@ extension ReminderSoundTypeMeta on ReminderSoundType {
         return 'Alarm Sistem';
       case ReminderSoundType.taawwudz:
         return "Ta'awwudz";
+      case ReminderSoundType.adzanMakkah:
+        return 'Adzan Makkah';
+      case ReminderSoundType.adzanMadinah:
+        return 'Adzan Madinah';
+      case ReminderSoundType.adzanLebanon:
+        return 'Adzan Lebanon (Abd Alrazaq)';
       case ReminderSoundType.customFile:
         return 'Pilih Sound Sendiri';
+    }
+  }
+
+  String? get bundledAssetPath {
+    switch (this) {
+      case ReminderSoundType.taawwudz:
+        return 'assets/audio/taawwudz.mp3';
+      case ReminderSoundType.adzanMakkah:
+        return 'assets/audio/adzan_makkah.mp3';
+      case ReminderSoundType.adzanMadinah:
+        return 'assets/audio/adzan_madinah.mp3';
+      case ReminderSoundType.adzanLebanon:
+        return 'assets/audio/adzan_lebanon.mp3';
+      default:
+        return null;
     }
   }
 }
@@ -163,6 +188,12 @@ class PrayerReminderRule {
   }
 
   String buildAlertBody() {
+    if (id == 'imsak') {
+      if (minutesBefore > 0) {
+        return '$minutesBefore menit lagi waktu Imsak, yuk tuntaskan sahur';
+      }
+      return 'Waktu Imsak telah tiba, bersiap menyambut Subuh';
+    }
     final cleanName = label.toLowerCase().startsWith('salat') ||
             label.toLowerCase().startsWith('shalat')
         ? label
@@ -183,7 +214,15 @@ class PrayerReminderService {
 
   static const String _kStorageKey = 'prayer_reminders_v1';
 
+  AudioPlayer? _fallbackPlayer;
+
   static const List<PrayerReminderRule> defaultFardhuRules = [
+    PrayerReminderRule(
+      id: 'imsak',
+      label: 'Imsak',
+      enabled: false,
+      minutesBefore: 10,
+    ),
     PrayerReminderRule(
       id: 'subuh',
       label: 'Subuh',
@@ -378,7 +417,8 @@ class PrayerReminderService {
         'customSoundUri': customSoundUri ?? '',
       });
     } on MissingPluginException {
-      // Ignore in tests
+      // Fallback lintas platform (iOS) menggunakan just_audio untuk asset Ta'awwudz & Adzan
+      await _playFallbackAsset(soundType);
     } catch (_) {}
   }
 
@@ -386,7 +426,26 @@ class PrayerReminderService {
     try {
       await _channel.invokeMethod('stopSoundPreview');
     } on MissingPluginException {
-      // Ignore in tests
+      await _stopFallbackAsset();
+    } catch (_) {
+      await _stopFallbackAsset();
+    }
+  }
+
+  Future<void> _playFallbackAsset(ReminderSoundType soundType) async {
+    final asset = soundType.bundledAssetPath;
+    if (asset == null) return;
+    try {
+      _fallbackPlayer ??= AudioPlayer();
+      await _fallbackPlayer!.stop();
+      await _fallbackPlayer!.setAsset(asset);
+      await _fallbackPlayer!.play();
+    } catch (_) {}
+  }
+
+  Future<void> _stopFallbackAsset() async {
+    try {
+      await _fallbackPlayer?.stop();
     } catch (_) {}
   }
 
@@ -415,7 +474,9 @@ class PrayerReminderService {
         'delaySeconds': delaySeconds,
       });
     } on MissingPluginException {
-      // Ignore in tests
+      if (delaySeconds == 0 && alertMode != ReminderAlertMode.vibrateOnly) {
+        await _playFallbackAsset(soundType);
+      }
     } catch (_) {}
   }
 
@@ -425,6 +486,8 @@ class PrayerReminderService {
   ) {
     if (!rule.isCustom) {
       switch (rule.id) {
+        case 'imsak':
+          return schedule.effectiveImsak;
         case 'subuh':
           return schedule.subuh;
         case 'dzuhur':

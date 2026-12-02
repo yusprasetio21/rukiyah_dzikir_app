@@ -1886,3 +1886,551 @@ class _SoundSelectorCardState extends State<_SoundSelectorCard> {
     );
   }
 }
+
+// ============================================================
+// 5. HALAMAN JADWAL IMSAKIYAH RAMADHAN & BULANAN (KEMENAG RI)
+// ============================================================
+class ImsakiyahSchedulePage extends StatefulWidget {
+  final ThemeColors tc;
+  final UserLocation location;
+  final PrayerSettings settings;
+  final PrayerReminderRule imsakRule;
+  final PrayerReminderRule maghribRule;
+  final Future<void> Function(PrayerReminderRule rule, DateTime time)
+      onConfigureRule;
+
+  const ImsakiyahSchedulePage({
+    super.key,
+    required this.tc,
+    required this.location,
+    required this.settings,
+    required this.imsakRule,
+    required this.maghribRule,
+    required this.onConfigureRule,
+  });
+
+  @override
+  State<ImsakiyahSchedulePage> createState() => _ImsakiyahSchedulePageState();
+}
+
+class _ImsakiyahSchedulePageState extends State<ImsakiyahSchedulePage> {
+  bool _ramadhanMode = true;
+  late int _hijriYear;
+  late DateTime _gregorianMonth;
+  bool _loading = true;
+  List<RamadhanImsakiyahDay> _ramadhanDays = [];
+  List<DailyPrayerSchedule> _monthlyDays = [];
+
+  ThemeColors get tc => widget.tc;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _hijriYear = HijriConverter.targetRamadhanHijriYear(now);
+    _gregorianMonth = DateTime(now.year, now.month, 1);
+    _loadData();
+  }
+
+  Future<void> _loadData({bool forceRefresh = false}) async {
+    if (mounted) setState(() => _loading = true);
+    if (_ramadhanMode) {
+      final list = await KemenagPrayerService.instance.getRamadhanImsakiyah(
+        location: widget.location,
+        settings: widget.settings,
+        hijriYear: _hijriYear,
+        forceRefresh: forceRefresh,
+      );
+      if (!mounted) return;
+      setState(() {
+        _ramadhanDays = list;
+        _loading = false;
+      });
+    } else {
+      final list = await KemenagPrayerService.instance.getMonthlySchedules(
+        location: widget.location,
+        year: _gregorianMonth.year,
+        month: _gregorianMonth.month,
+        settings: widget.settings,
+        forceRefresh: forceRefresh,
+      );
+      if (!mounted) return;
+      setState(() {
+        _monthlyDays = list;
+        _loading = false;
+      });
+    }
+  }
+
+  String _hm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  String _shortDate(DateTime d) {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'Mei',
+      'Jun',
+      'Jul',
+      'Agu',
+      'Sep',
+      'Okt',
+      'Nov',
+      'Des',
+    ];
+    return '${d.day} ${months[d.month - 1]}';
+  }
+
+  String _monthTitle(DateTime d) {
+    const months = [
+      'Januari',
+      'Februari',
+      'Maret',
+      'April',
+      'Mei',
+      'Juni',
+      'Juli',
+      'Agustus',
+      'September',
+      'Oktober',
+      'November',
+      'Desember',
+    ];
+    return '${months[d.month - 1]} ${d.year}';
+  }
+
+  bool _isToday(DateTime d) {
+    final now = DateTime.now();
+    return d.year == now.year && d.month == now.month && d.day == now.day;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hasKemenag = _ramadhanMode
+        ? (_ramadhanDays.isNotEmpty && _ramadhanDays.first.schedule.isFromKemenagApi)
+        : (_monthlyDays.isNotEmpty && _monthlyDays.first.isFromKemenagApi);
+
+    return Scaffold(
+      backgroundColor: tc.bg1,
+      appBar: AppBar(
+        backgroundColor: AppColors.g,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded),
+          tooltip: 'Kembali',
+          onPressed: () => Navigator.pop(context),
+        ),
+        titleSpacing: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Jadwal Imsakiyah & Puasa',
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            Text(
+              widget.location.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 11,
+                color: Colors.white.withValues(alpha: 0.8),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+            tooltip: 'Perbarui Data',
+            onPressed: () => _loadData(forceRefresh: true),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Switch Mode: Ramadhan vs Bulanan
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+              color: tc.bg2,
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _modeTab(
+                          label: 'Imsakiyah Ramadhan',
+                          active: _ramadhanMode,
+                          onTap: () {
+                            if (!_ramadhanMode) {
+                              setState(() => _ramadhanMode = true);
+                              _loadData();
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _modeTab(
+                          label: 'Jadwal Bulanan',
+                          active: !_ramadhanMode,
+                          onTap: () {
+                            if (_ramadhanMode) {
+                              setState(() => _ramadhanMode = false);
+                              _loadData();
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(Icons.chevron_left_rounded, color: tc.tx1),
+                        onPressed: () {
+                          setState(() {
+                            if (_ramadhanMode) {
+                              _hijriYear--;
+                            } else {
+                              _gregorianMonth = DateTime(
+                                _gregorianMonth.year,
+                                _gregorianMonth.month - 1,
+                                1,
+                              );
+                            }
+                          });
+                          _loadData();
+                        },
+                      ),
+                      Column(
+                        children: [
+                          Text(
+                            _ramadhanMode
+                                ? 'Ramadhan $_hijriYear H'
+                                : _monthTitle(_gregorianMonth),
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: tc.primary,
+                            ),
+                          ),
+                          if (_ramadhanMode && _ramadhanDays.isNotEmpty)
+                            Text(
+                              '${_shortDate(_ramadhanDays.first.schedule.date)} – ${_shortDate(_ramadhanDays.last.schedule.date)} ${_ramadhanDays.last.schedule.date.year}',
+                              style: TextStyle(
+                                fontFamily: 'Poppins',
+                                fontSize: 11,
+                                color: tc.tx3,
+                              ),
+                            ),
+                        ],
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(Icons.chevron_right_rounded, color: tc.tx1),
+                        onPressed: () {
+                          setState(() {
+                            if (_ramadhanMode) {
+                              _hijriYear++;
+                            } else {
+                              _gregorianMonth = DateTime(
+                                _gregorianMonth.year,
+                                _gregorianMonth.month + 1,
+                                1,
+                              );
+                            }
+                          });
+                          _loadData();
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // Quick alarm buttons for Sahur (Imsak) & Buka Puasa (Maghrib)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _quickAlarmButton(
+                          label: 'Alarm Imsak',
+                          rule: widget.imsakRule,
+                          onTap: () async {
+                            final t = (_ramadhanDays.isNotEmpty
+                                    ? _ramadhanDays.first.schedule
+                                    : _monthlyDays.isNotEmpty
+                                        ? _monthlyDays.first
+                                        : null)
+                                ?.effectiveImsak;
+                            if (t != null) {
+                              await widget.onConfigureRule(widget.imsakRule, t);
+                              if (mounted) setState(() {});
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _quickAlarmButton(
+                          label: 'Alarm Buka',
+                          rule: widget.maghribRule,
+                          onTap: () async {
+                            final t = (_ramadhanDays.isNotEmpty
+                                    ? _ramadhanDays.first.schedule
+                                    : _monthlyDays.isNotEmpty
+                                        ? _monthlyDays.first
+                                        : null)
+                                ?.maghrib;
+                            if (t != null) {
+                              await widget.onConfigureRule(widget.maghribRule, t);
+                              if (mounted) setState(() {});
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            // Table Header
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: const BoxDecoration(
+                color: AppColors.g,
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: _ramadhanMode ? 68 : 58,
+                    child: Text(
+                      _ramadhanMode ? 'Ramadhan' : 'Tgl',
+                      style: const TextStyle(
+                        fontFamily: 'Poppins',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  _headerCell('Imsak', highlight: true),
+                  _headerCell('Subuh'),
+                  _headerCell('Dzuhur'),
+                  _headerCell('Ashar'),
+                  _headerCell('Maghrib', highlight: true),
+                  _headerCell('Isya'),
+                ],
+              ),
+            ),
+            // Table Body
+            Expanded(
+              child: _loading
+                  ? Center(child: CircularProgressIndicator(color: tc.primary))
+                  : ListView.builder(
+                      itemCount: _ramadhanMode
+                          ? _ramadhanDays.length
+                          : _monthlyDays.length,
+                      itemBuilder: (_, idx) {
+                        final sched = _ramadhanMode
+                            ? _ramadhanDays[idx].schedule
+                            : _monthlyDays[idx];
+                        final isToday = _isToday(sched.date);
+                        final rowBg = isToday
+                            ? tc.primary.withValues(alpha: tc.isDark ? 0.22 : 0.12)
+                            : (idx.isEven
+                                ? tc.bg1
+                                : tc.bg2.withValues(alpha: 0.55));
+                        final leftLabel = _ramadhanMode
+                            ? '${_ramadhanDays[idx].ramadhanDay} · ${_shortDate(sched.date)}'
+                            : _shortDate(sched.date);
+
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: rowBg,
+                            border: Border(
+                              bottom: BorderSide(color: tc.bd, width: 0.45),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: _ramadhanMode ? 68 : 58,
+                                child: Text(
+                                  leftLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'Poppins',
+                                    fontSize: 10.5,
+                                    fontWeight: isToday
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: isToday ? tc.primary : tc.tx1,
+                                  ),
+                                ),
+                              ),
+                              _timeCell(_hm(sched.effectiveImsak),
+                                  accent: true, bold: isToday),
+                              _timeCell(_hm(sched.subuh), bold: isToday),
+                              _timeCell(_hm(sched.dzuhur), bold: isToday),
+                              _timeCell(_hm(sched.ashar), bold: isToday),
+                              _timeCell(_hm(sched.maghrib),
+                                  accent: true, bold: isToday),
+                              _timeCell(_hm(sched.isya), bold: isToday),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: tc.bg2,
+                border: Border(top: BorderSide(color: tc.bd, width: 0.6)),
+              ),
+              child: Text(
+                hasKemenag
+                    ? 'Sumber: Bimas Islam Kemenag RI (tersimpan offline). Awal Ramadhan mengikuti ketetapan resmi Sidang Isbat Kemenag.'
+                    : 'Sumber: Perhitungan astronomi lokal (offline). Awal Ramadhan perkiraan hisab.',
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 10.5,
+                  color: tc.tx3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _modeTab({
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? tc.primaryBg : tc.bg1,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active ? tc.primary : tc.bd,
+          ),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: active ? Colors.white : tc.tx2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _quickAlarmButton({
+    required String label,
+    required PrayerReminderRule rule,
+    required VoidCallback onTap,
+  }) {
+    final active = rule.enabled;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? tc.primary.withValues(alpha: 0.14) : tc.bg1,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active ? tc.primary : tc.bd,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              active ? Icons.alarm_on_rounded : Icons.alarm_add_outlined,
+              size: 14,
+              color: active ? tc.primary : tc.tx3,
+            ),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                active
+                    ? '$label (${rule.minutesBefore == 0 ? "Tepat" : "-${rule.minutesBefore}m"})'
+                    : label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 11,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  color: active ? tc.primary : tc.tx3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _headerCell(String text, {bool highlight = false}) {
+    return Expanded(
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontFamily: 'Poppins',
+          fontSize: 10,
+          fontWeight: highlight ? FontWeight.w700 : FontWeight.w500,
+          color: highlight ? const Color(0xFFA8F0CE) : Colors.white,
+        ),
+      ),
+    );
+  }
+
+  Widget _timeCell(String text, {bool accent = false, bool bold = false}) {
+    return Expanded(
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontFamily: 'Poppins',
+          fontSize: 10.5,
+          fontWeight: (accent || bold) ? FontWeight.w600 : FontWeight.w400,
+          color: accent ? tc.primary : tc.tx1,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}

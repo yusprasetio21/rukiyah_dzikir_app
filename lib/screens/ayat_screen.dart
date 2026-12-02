@@ -270,49 +270,25 @@ String _stripLeadingBismillahArab(String text, int surah, int ayah) {
 
 Widget _buildSeparateBismillahBox(ThemeColors tc, double arSize) {
   return Container(
-    width: double.infinity,
-    margin: const EdgeInsets.only(bottom: 12),
-    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+    alignment: Alignment.centerRight,
+    padding: const EdgeInsets.only(bottom: 8),
+    margin: const EdgeInsets.only(bottom: 8),
     decoration: BoxDecoration(
-      color: tc.bg2.withValues(alpha: 0.45),
-      borderRadius: BorderRadius.circular(10),
       border: Border(
-        bottom: BorderSide(color: tc.primary.withValues(alpha: 0.25), width: 1.5),
+        bottom: BorderSide(color: tc.bd.withValues(alpha: 0.4)),
       ),
     ),
-    child: Column(
-      children: [
-        Text(
-          'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
-          style: TextStyle(
-            fontFamily: 'ScheherazadeNew',
-            fontSize: arSize * 0.92,
-            fontWeight: FontWeight.w700,
-            color: tc.primary,
-            height: 2.0,
-          ),
-          textDirection: TextDirection.rtl,
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 4),
-        Container(
-          height: 1,
-          color: tc.primary.withValues(alpha: 0.16),
-          margin: const EdgeInsets.symmetric(horizontal: 20),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          'Bismillāhir Raḥmānir Raḥīm',
-          style: TextStyle(
-            fontSize: arSize * 0.35,
-            fontWeight: FontWeight.w400,
-            color: tc.tx3,
-            fontFamily: 'Poppins',
-            fontStyle: FontStyle.italic,
-          ),
-          textAlign: TextAlign.center,
-        ),
-      ],
+    child: Text(
+      'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
+      style: TextStyle(
+        fontFamily: 'ScheherazadeNew',
+        fontSize: arSize * 0.9,
+        height: 2.4,
+        color: tc.arabicColor,
+        fontWeight: FontWeight.w600,
+      ),
+      textAlign: TextAlign.right,
+      textDirection: TextDirection.rtl,
     ),
   );
 }
@@ -341,7 +317,7 @@ class _AyatContent extends StatelessWidget {
       color: tc.bg3,
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(8, 12, 8, 28),
-        cacheExtent: 1400,
+        cacheExtent: 350,
         itemCount: totalCount,
         itemBuilder: (_, idx) {
           int cursor = idx;
@@ -566,26 +542,32 @@ class _RuqyahCardState extends State<_RuqyahCard>
     final surah = item['surah'] as int;
     final from = item['from'] as int;
     final to = item['to'] as int;
+    final preferredLang = PreferencesService.instance.lang;
 
-    final List<Map<String, String>> result = [];
+    final futures = <Future<Map<String, String>?>>[];
     for (int a = from; a <= to; a++) {
-      final offlineArab = QuranCacheService.instance.getOfflineArab(surah, a);
-      if (offlineArab != null) {
-        result.add({
-          'num': toArabicNumeral(a),
-          'arab': _stripLeadingBismillahArab(offlineArab, surah, a),
-        });
-        continue;
-      }
-      final data = await QuranCacheService.instance
-          .fetchAyah(surah, a, 'id.indonesian');
-      if (data != null) {
-        result.add({
-          'num': toArabicNumeral(a),
-          'arab': _stripLeadingBismillahArab(data.arab, surah, a),
-        });
-      }
+      futures.add(() async {
+        final offlineArab = QuranCacheService.instance.getOfflineArab(surah, a);
+        if (offlineArab != null) {
+          return {
+            'num': toArabicNumeral(a),
+            'arab': _stripLeadingBismillahArab(offlineArab, surah, a),
+          };
+        }
+        final data = await QuranCacheService.instance
+            .fetchAyah(surah, a, preferredLang);
+        if (data != null) {
+          return {
+            'num': toArabicNumeral(a),
+            'arab': _stripLeadingBismillahArab(data.arab, surah, a),
+          };
+        }
+        return null;
+      }());
     }
+
+    final fetched = await Future.wait(futures);
+    final result = fetched.whereType<Map<String, String>>().toList();
     if (mounted) {
       setState(() {
         _ayahs = result;
@@ -684,44 +666,12 @@ class _RuqyahCardState extends State<_RuqyahCard>
           style: TextStyle(fontSize: 11, color: tc.tx3));
     }
 
-    final spans = <InlineSpan>[];
-
-    // Show ayahs
+    final arabBuffer = StringBuffer();
     for (int i = 0; i < _ayahs!.length; i++) {
       final a = _ayahs![i];
-      if (i > 0) spans.add(const TextSpan(text: ' '));
-      spans.add(TextSpan(
-        text: a['arab'],
-        style: TextStyle(
-          fontFamily: 'ScheherazadeNew',
-          fontSize: widget.arSize,
-          height: 2.5,
-          color: tc.tx1,
-        ),
-      ));
-      spans.add(WidgetSpan(
-        alignment: PlaceholderAlignment.middle,
-        child: Container(
-          width: 22,
-          height: 22,
-          margin: const EdgeInsets.symmetric(horizontal: 3),
-          decoration: BoxDecoration(
-            color: tc.primaryBg,
-            shape: BoxShape.circle,
-          ),
-          child: Center(
-            child: Text(
-              a['num']!,
-              style: const TextStyle(
-                fontFamily: 'ScheherazadeNew',
-                fontSize: 10,
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-      ));
+      arabBuffer.write(a['arab'] ?? '');
+      arabBuffer.write(' ﴿${a['num']}﴾');
+      if (i < _ayahs!.length - 1) arabBuffer.write(' ');
     }
 
     return Column(
@@ -729,9 +679,20 @@ class _RuqyahCardState extends State<_RuqyahCard>
       children: [
         if (_shouldShowSeparateBismillah)
           _buildSeparateBismillahBox(tc, widget.arSize),
-        Directionality(
-          textDirection: TextDirection.rtl,
-          child: Text.rich(TextSpan(children: spans)),
+        Container(
+          alignment: Alignment.centerRight,
+          child: Text(
+            arabBuffer.toString().trim(),
+            style: TextStyle(
+              fontFamily: 'ScheherazadeNew',
+              fontSize: widget.arSize,
+              height: 2.4,
+              color: tc.tx1,
+              fontWeight: FontWeight.w400,
+            ),
+            textAlign: TextAlign.right,
+            textDirection: TextDirection.rtl,
+          ),
         ),
       ],
     );
@@ -761,7 +722,7 @@ class _ArtiContent extends StatelessWidget {
       color: tc.bg3,
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(8, 12, 8, 28),
-        cacheExtent: 1400,
+        cacheExtent: 350,
         itemCount: totalCount,
         itemBuilder: (_, idx) {
           if (idx == 0) {
@@ -1043,12 +1004,12 @@ class _ArtiCardState extends State<_ArtiCard>
     final from = item['from'] as int;
     final to = item['to'] as int;
 
-    final List<AyahData> result = [];
+    final futures = <Future<AyahData?>>[];
     for (int a = from; a <= to; a++) {
-      final d = await QuranCacheService.instance
-          .fetchAyah(surah, a, widget.lang);
-      if (d != null) result.add(d);
+      futures.add(QuranCacheService.instance.fetchAyah(surah, a, widget.lang));
     }
+    final fetched = await Future.wait(futures);
+    final result = fetched.whereType<AyahData>().toList();
     if (mounted) {
       setState(() {
         _data = result;
@@ -1167,37 +1128,19 @@ class _ArtiCardState extends State<_ArtiCard>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Directionality(
-                  textDirection: TextDirection.rtl,
-                  child: Text.rich(
-                    TextSpan(children: [
-                      TextSpan(
-                        text: displayArab,
-                        style: TextStyle(
-                          fontFamily: 'ScheherazadeNew',
-                          fontSize: arabSize,
-                          height: 2.5,
-                          color: tc.tx1,
-                        ),
-                      ),
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Container(
-                          width: 22, height: 22,
-                          margin: const EdgeInsets.only(right: 4),
-                          decoration: BoxDecoration(
-                              color: tc.primaryBg, shape: BoxShape.circle),
-                          child: Center(
-                            child: Text(numAr,
-                                style: const TextStyle(
-                                    fontFamily: 'ScheherazadeNew',
-                                    fontSize: 10,
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w700)),
-                          ),
-                        ),
-                      ),
-                    ]),
+                Container(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '$displayArab ﴿$numAr﴾',
+                    style: TextStyle(
+                      fontFamily: 'ScheherazadeNew',
+                      fontSize: arabSize,
+                      height: 2.4,
+                      color: tc.tx1,
+                      fontWeight: FontWeight.w400,
+                    ),
+                    textAlign: TextAlign.right,
+                    textDirection: TextDirection.rtl,
                   ),
                 ),
 

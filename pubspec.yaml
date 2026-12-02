@@ -12,7 +12,6 @@ dependencies:
   http: ^1.1.0
   shared_preferences: ^2.2.2
   path_provider: ^2.1.1
-  google_mobile_ads: ^5.1.0
   flutter_localizations:
     sdk: flutter
   intl: any
@@ -29,6 +28,8 @@ dependencies:
   path: ^1.9.0
   geolocator: ^14.0.2
   flutter_compass: ^0.8.1
+  # Device info untuk detect low-memory device
+  device_info_plus: ^11.0.0
 
 dev_dependencies:
   flutter_test:
@@ -50,6 +51,9 @@ flutter:
 
   assets:
     - assets/audio/taawwudz.mp3
+    - assets/audio/adzan_makkah.mp3
+    - assets/audio/adzan_madinah.mp3
+    - assets/audio/adzan_lebanon.mp3
 
   fonts:
     - family: Poppins

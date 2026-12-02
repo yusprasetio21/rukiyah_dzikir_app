@@ -1,5 +1,6 @@
 // lib/features/qibla_prayer/qibla_prayer_screen.dart
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,6 +47,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
   bool _loadingSchedule = true;
   bool _detectingGps = false;
   DateTime _now = DateTime.now();
+  HijriDateInfo _hijriDate = HijriConverter.fromGregorian(DateTime.now());
   Timer? _clockTimer;
   Timer? _sensorTimeoutTimer;
   OverlayEntry? _activePopupOverlay;
@@ -191,12 +193,16 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
       settings: _settings,
       forceRefresh: false,
     );
+    final hijri = await KemenagPrayerService.instance.getTodayHijriDate(
+      date: today,
+    );
 
     if (!mounted) return;
     setState(() {
       _yesterdaySchedule = sYesterday;
       _todaySchedule = sToday;
       _tomorrowSchedule = sTomorrow;
+      _hijriDate = hijri;
       _loadingSchedule = false;
     });
 
@@ -228,6 +234,12 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
           '${rule.id}_${target.year}${target.month}${target.day}${target.hour}${target.minute}';
       if (diffSec >= 0 && diffSec <= 2 && !_firedInAppAlarmKeys.contains(key)) {
         _firedInAppAlarmKeys.add(key);
+        if (Platform.isIOS && rule.alertMode != ReminderAlertMode.vibrateOnly) {
+          PrayerReminderService.instance.previewSound(
+            soundType: rule.soundType,
+            customSoundUri: rule.customSoundUri,
+          );
+        }
         _showInAppIosPopup(
           title: 'Pengingat ${rule.label}',
           body: rule.buildAlertBody(),
@@ -241,6 +253,8 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
       PrayerReminderRule rule, DailyPrayerSchedule schedule) {
     if (!rule.isCustom) {
       switch (rule.id) {
+        case 'imsak':
+          return schedule.effectiveImsak;
         case 'subuh':
           return schedule.subuh;
         case 'dzuhur':
@@ -523,14 +537,28 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                             ),
                           ),
                           const SizedBox(width: 10),
-                          Text(
-                            _formatDateId(_now),
-                            style: TextStyle(
-                              fontFamily: 'Poppins',
-                              fontSize: 12,
-                              fontWeight: FontWeight.w400,
-                              color: tc.tx2,
-                            ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                _formatDateId(_now),
+                                style: TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: tc.tx1,
+                                ),
+                              ),
+                              Text(
+                                _hijriDate.formatted,
+                                style: TextStyle(
+                                  fontFamily: 'Poppins',
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w400,
+                                  color: tc.primary,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -943,7 +971,12 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
 
         const SizedBox(height: 10),
 
-        // 4. TOMBOL + TAMBAH WAKTU SALAT (SALAT MALAM, DHUHA, DLL)
+        // 4. KARTU IMSAKIYAH & PUASA RAMADHAN (TERKONEKSI KE API KEMENAG)
+        _buildImsakiyahCard(schedule),
+
+        const SizedBox(height: 10),
+
+        // 5. TOMBOL + TAMBAH WAKTU SALAT (SALAT MALAM, DHUHA, DLL)
         SizedBox(
           width: double.infinity,
           child: OutlinedButton.icon(
@@ -1414,15 +1447,37 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
               ],
             ),
           ),
-          Text(
-            timeText,
-            style: TextStyle(
-              fontFamily: 'Poppins',
-              fontSize: 14.5,
-              fontWeight: isHighlighted ? FontWeight.w500 : FontWeight.w400,
-              color: isHighlighted ? tc.primary : tc.tx1,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (rule.enabled)
+                Container(
+                  width: 6,
+                  height: 6,
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    color: tc.isDark
+                        ? const Color(0xFF4CC88E)
+                        : const Color(0xFF0E7C52),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              Text(
+                timeText,
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 14.5,
+                  fontWeight:
+                      rule.enabled ? FontWeight.w600 : FontWeight.w400,
+                  color: rule.enabled
+                      ? (tc.isDark
+                          ? const Color(0xFF4CC88E)
+                          : const Color(0xFF0E7C52))
+                      : tc.tx3,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
           ),
           const SizedBox(width: 10),
           InkWell(
@@ -1432,14 +1487,12 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
               decoration: BoxDecoration(
                 color: rule.enabled
-                    ? tc.primary.withValues(alpha: 0.15)
+                    ? tc.primaryBg
                     : tc.bg3.withValues(alpha: 0.7),
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: rule.enabled
-                      ? tc.primary.withValues(alpha: 0.45)
-                      : tc.bd,
-                  width: 0.8,
+                  color: rule.enabled ? tc.primary : tc.bd,
+                  width: 0.9,
                 ),
               ),
               child: Row(
@@ -1454,7 +1507,7 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                                 ? Icons.notifications_active_outlined
                                 : Icons.alarm_on_rounded,
                     size: 14,
-                    color: rule.enabled ? tc.primary : tc.tx3,
+                    color: rule.enabled ? Colors.white : tc.tx3,
                   ),
                   const SizedBox(width: 4),
                   Text(
@@ -1466,8 +1519,9 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
                     style: TextStyle(
                       fontFamily: 'Poppins',
                       fontSize: 10.5,
-                      fontWeight: FontWeight.w500,
-                      color: rule.enabled ? tc.primary : tc.tx3,
+                      fontWeight:
+                          rule.enabled ? FontWeight.w600 : FontWeight.w400,
+                      color: rule.enabled ? Colors.white : tc.tx3,
                     ),
                   ),
                 ],
@@ -1475,6 +1529,295 @@ class _QiblaPrayerScreenState extends State<QiblaPrayerScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildImsakiyahCard(DailyPrayerSchedule schedule) {
+    final imsakRule = _ruleForFardhu('imsak', 'Imsak');
+    final maghribRule = _ruleForFardhu('maghrib', 'Maghrib');
+    final activeAlarmColor =
+        tc.isDark ? const Color(0xFF4CC88E) : const Color(0xFF0E7C52);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tc.bg2,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: tc.bd),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.nights_stay_rounded,
+                      size: 16,
+                      color: tc.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Imsakiyah & Puasa',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Poppins',
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: tc.tx1,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: _hijriDate.isRamadhan
+                        ? tc.primaryBg
+                        : tc.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _hijriDate.isRamadhan
+                        ? 'Ramadhan Hari ${_hijriDate.day}'
+                        : _hijriDate.formatted,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: _hijriDate.isRamadhan ? Colors.white : tc.primary,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _imsakMiniBox(
+                  label: 'Imsak',
+                  time: _formatHm(schedule.effectiveImsak),
+                  alarmConfigured: imsakRule.enabled,
+                  activeColor: activeAlarmColor,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _imsakMiniBox(
+                  label: 'Terbit',
+                  time: _formatHm(schedule.terbit),
+                  alarmConfigured: false,
+                  activeColor: activeAlarmColor,
+                  neutral: true,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _imsakMiniBox(
+                  label: 'Dhuha',
+                  time: _formatHm(schedule.effectiveDhuha),
+                  alarmConfigured: false,
+                  activeColor: activeAlarmColor,
+                  neutral: true,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _imsakMiniBox(
+                  label: 'Buka',
+                  time: _formatHm(schedule.maghrib),
+                  alarmConfigured: maghribRule.enabled,
+                  activeColor: activeAlarmColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () =>
+                      _showReminderSheet(imsakRule, schedule.effectiveImsak),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: imsakRule.enabled
+                          ? tc.primaryBg
+                          : tc.bg3.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: imsakRule.enabled ? tc.primary : tc.bd,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          imsakRule.enabled
+                              ? Icons.alarm_on_rounded
+                              : Icons.alarm_add_outlined,
+                          size: 14,
+                          color: imsakRule.enabled ? Colors.white : tc.tx3,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            imsakRule.enabled
+                                ? 'Imsak (${imsakRule.minutesBefore == 0 ? "Tepat" : "-${imsakRule.minutesBefore}m"})'
+                                : 'Timer Imsak',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 11,
+                              fontWeight: imsakRule.enabled
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color:
+                                  imsakRule.enabled ? Colors.white : tc.tx3,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: InkWell(
+                  onTap: () => _openImsakiyahPage(imsakRule, maghribRule),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: tc.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: tc.primary.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.calendar_month_rounded,
+                          size: 14,
+                          color: tc.primary,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            'Jadwal Ramadhan',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'Poppins',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: tc.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _imsakMiniBox({
+    required String label,
+    required String time,
+    required bool alarmConfigured,
+    required Color activeColor,
+    bool neutral = false,
+  }) {
+    final Color timeColor = neutral
+        ? tc.tx1
+        : (alarmConfigured ? activeColor : tc.tx3);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+      decoration: BoxDecoration(
+        color: alarmConfigured
+            ? activeColor.withValues(alpha: 0.10)
+            : tc.bg1,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: alarmConfigured
+              ? activeColor.withValues(alpha: 0.45)
+              : tc.bd,
+          width: 0.8,
+        ),
+      ),
+      child: Column(
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 10,
+              color: alarmConfigured ? activeColor : tc.tx3,
+              fontWeight:
+                  alarmConfigured ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            time,
+            style: TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 12.5,
+              fontWeight: alarmConfigured ? FontWeight.w700 : FontWeight.w500,
+              color: timeColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openImsakiyahPage(
+    PrayerReminderRule imsakRule,
+    PrayerReminderRule maghribRule,
+  ) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ImsakiyahSchedulePage(
+          tc: tc,
+          location: _location,
+          settings: _settings,
+          imsakRule: imsakRule,
+          maghribRule: maghribRule,
+          onConfigureRule: (rule, time) async {
+            _showReminderSheet(rule, time);
+          },
+        ),
       ),
     );
   }
@@ -1879,11 +2222,15 @@ class _IosPrayerPopupBannerState extends State<_IosPrayerPopupBanner>
     );
 
     _enterCtrl.forward();
-    _autoTimer = Timer(const Duration(seconds: 8), _dismiss);
+    _autoTimer =
+        Timer(const Duration(seconds: 8), () => _dismiss(stopAudio: false));
   }
 
-  Future<void> _dismiss() async {
+  Future<void> _dismiss({bool stopAudio = true}) async {
     _autoTimer?.cancel();
+    if (stopAudio) {
+      PrayerReminderService.instance.stopSoundPreview();
+    }
     if (!mounted) return;
     await _enterCtrl.reverse();
     widget.onDismiss();

@@ -135,7 +135,7 @@ class MainActivity : FlutterActivity() {
                     "previewSound" -> {
                         val soundType = call.argument<String>("soundType") ?: "defaultNotif"
                         val customSoundUri = call.argument<String>("customSoundUri") ?: ""
-                        PrayerSoundPlayer.play(applicationContext, soundType, customSoundUri, 8_000L)
+                        PrayerSoundPlayer.play(applicationContext, soundType, customSoundUri, 0L)
                         result.success(true)
                     }
 
